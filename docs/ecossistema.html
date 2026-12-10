@@ -1,0 +1,236 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Sora:wght@400;700&display=swap" rel="stylesheet">
+<style>
+  :root { --bg: #f5f6f9; --sf: #fff; --sf2: #eef0f5; --bd: #e1e4ec; --tx: #161c2d; --mu: #5b6275;
+    --ouro: #e9a93c; --ourotx: #8a5a00; --suave: #fdf3df; --azul: #2a78d6; --verde: #2f7a3e; --laranja: #b54708; }
+  * { box-sizing: border-box; margin: 0; }
+  body { width: 2000px; padding: 36px 40px 40px; background: var(--bg); color: var(--tx); font-family: Inter, system-ui, sans-serif; font-size: 15px; line-height: 1.4; position: relative; }
+  header { display: flex; align-items: center; gap: 16px; margin-bottom: 26px; }
+  header img { width: 56px; height: 56px; }
+  header h1 { font-family: Sora, Inter, sans-serif; font-size: 30px; letter-spacing: -0.01em; }
+  header h1 b { font-weight: 700; } header h1 span { font-weight: 400; }
+  header p { color: var(--mu); font-size: 16px; margin-top: 2px; }
+  .tag-uf { font-family: Sora, Inter; font-size: 12px; font-weight: 700; letter-spacing: .08em; background: var(--tx); color: var(--ouro); border-radius: 3px; padding: 4px 8px; margin-left: 6px; vertical-align: middle; }
+  .cols { display: grid; grid-template-columns: 250px 320px 320px 340px 290px; gap: 96px; align-items: start; position: relative; z-index: 1; }
+  .col h2 { font-size: 13px; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; color: var(--mu); margin: 0 0 12px 2px; display: flex; align-items: center; gap: 8px; }
+  .col h2 i { width: 22px; height: 22px; border-radius: 50%; background: var(--tx); color: var(--ouro); font-style: normal; font-size: 12px; display: grid; place-items: center; }
+  .stack { display: grid; gap: 14px; }
+  .box { background: var(--sf); border: 1px solid var(--bd); border-radius: 6px; padding: 14px 16px; display: grid; gap: 6px; }
+  .box h3 { font-size: 16px; font-weight: 600; display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }
+  .box h3 small { font-size: 12px; font-weight: 500; color: var(--mu); white-space: nowrap; }
+  .box p, .box li { font-size: 13.5px; color: var(--mu); }
+  .box ul { padding-left: 16px; display: grid; gap: 2px; }
+  .box b { color: var(--tx); font-weight: 600; }
+  .destaque { border-color: var(--ouro); box-shadow: inset 3px 0 0 var(--ouro); }
+  .escuro { background: var(--tx); border-color: var(--tx); color: #fff; }
+  .escuro h3 { color: #fff; } .escuro p, .escuro li { color: #c9cedb; } .escuro b { color: #fff; } .escuro h3 small { color: var(--ouro); }
+  .passos { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 2px; }
+  .passos span { font-size: 12.5px; background: var(--sf2); border-radius: 3px; padding: 3px 8px; color: var(--tx); }
+  .escuro .passos span { background: #2a3146; color: #fff; }
+  .num { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; margin-top: 2px; }
+  .num div { background: var(--sf2); border-radius: 4px; padding: 6px 8px; display: grid; }
+  .num b { font-size: 17px; font-variant-numeric: tabular-nums; }
+  .num span { font-size: 11.5px; color: var(--mu); }
+  .telas { display: grid; gap: 6px; }
+  .tela { display: flex; justify-content: space-between; gap: 8px; align-items: baseline; font-size: 13.5px; border-top: 1px solid var(--bd); padding-top: 6px; }
+  .tela:first-child { border-top: 0; padding-top: 0; }
+  .tela b { font-weight: 600; } .tela span { color: var(--mu); font-size: 12.5px; text-align: right; }
+  .so-admin { font-size: 10.5px; font-weight: 700; letter-spacing: .05em; color: var(--ourotx); background: var(--suave); border-radius: 3px; padding: 1px 5px; margin-left: 4px; vertical-align: 1px; }
+  .marcas { display: flex; flex-wrap: wrap; gap: 4px 12px; font-size: 13px; }
+  .marcas span { display: inline-flex; align-items: center; gap: 6px; } .marcas i { width: 9px; height: 9px; border-radius: 50%; }
+  .futuro { background: transparent; border: 1.5px dashed #b9bfcd; }
+  .futuro h3 { color: var(--mu); }
+  .chip-ok { font-size: 11.5px; font-weight: 600; color: var(--verde); background: #e7f4ea; border-radius: 3px; padding: 1px 6px; }
+  .cargas { display: grid; grid-template-columns: auto 1fr; gap: 2px 10px; font-size: 13px; }
+  .cargas b { font-variant-numeric: tabular-nums; }
+  .cargas .falha { color: var(--laranja); }
+  .faixa { margin-top: 34px; display: grid; grid-template-columns: 1fr 1.25fr; gap: 24px; position: relative; z-index: 1; }
+  .faixa .box h3 { font-size: 17px; }
+  .fluxo-dev { display: flex; align-items: stretch; gap: 0; margin-top: 6px; }
+  .fluxo-dev .etapa { flex: 1; background: var(--sf2); border-radius: 4px; padding: 10px 12px; display: grid; gap: 2px; font-size: 13px; color: var(--mu); }
+  .fluxo-dev .etapa b { font-size: 14px; color: var(--tx); }
+  .fluxo-dev .seta { width: 28px; display: grid; place-items: center; color: var(--mu); font-size: 18px; }
+  .futuros { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; margin-top: 6px; }
+  svg#setas { position: absolute; inset: 0; width: 100%; height: 100%; z-index: 2; pointer-events: none; overflow: visible; }
+  .rot-seta { font-size: 12.5px; font-weight: 600; fill: var(--tx); paint-order: stroke; stroke: var(--bg); stroke-width: 6px; stroke-linejoin: round; }
+  .rot-seta.fraca { fill: var(--mu); font-weight: 500; }
+  footer { margin-top: 18px; font-size: 12.5px; color: var(--mu); display: flex; justify-content: space-between; }
+</style>
+</head>
+<body>
+<svg id="setas" aria-hidden="true"><defs>
+  <marker id="ponta" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#161c2d"/></marker>
+  <marker id="ponta-f" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#8a91a3"/></marker>
+</defs></svg>
+
+<header>
+  <img src="../marca/icone.svg" alt="">
+  <div>
+    <h1><b>radar</b> <span>de obras</span> <span class="tag-uf">PARÁ</span></h1>
+    <p>O ecossistema completo: de onde vêm os dados, como se atualizam sozinhos, onde ficam e quem usa. Situação em 10/12/2026.</p>
+  </div>
+</header>
+
+<div class="cols">
+  <!-- 1. fontes -->
+  <section class="col">
+    <h2><i>1</i>Fontes de dados</h2>
+    <div class="stack">
+      <div class="box destaque" id="receita">
+        <h3>Receita Federal <small>CNO</small></h3>
+        <p>Cadastro Nacional de Obras: <b>todas as obras do Brasil</b> (3,7 milhões), com responsável, CNPJ, área, tipo e datas.</p>
+        <p>Um arquivo de ~340 MB, publicado pela Receita.</p>
+      </div>
+      <div class="box" id="ibge">
+        <h3>IBGE <small>mapas</small></h3>
+        <p>Malha dos 144 municípios e das 6 regiões (mesorregiões) do Pará.</p>
+      </div>
+      <div class="box" id="cnpja">
+        <h3>CNPJá <small>consulta</small></h3>
+        <p>Ficha pública de cada empresa. O site abre direto pelo botão <b>“Ver no CNPJá”</b>.</p>
+      </div>
+    </div>
+  </section>
+
+  <!-- 2. automação -->
+  <section class="col">
+    <h2><i>2</i>Automação · GitHub</h2>
+    <div class="stack">
+      <div class="box escuro" id="rotina">
+        <h3>Rotina “atualizar obras” <small>todo dia</small></h3>
+        <p>Roda sozinha nos servidores do GitHub. Carrega quando o arquivo da Receita tem <b>3 dias ou mais</b>; se a Receita não responder, <b>tenta de novo no dia seguinte</b>.</p>
+        <div class="passos"><span>baixa</span><span>filtra o Pará</span><span>tira infraestrutura</span><span>calcula fases</span><span>grava</span></div>
+      </div>
+      <div class="box" id="cargas">
+        <h3>Últimas cargas</h3>
+        <div class="cargas">
+          <b>07/12</b><span><span class="chip-ok">ok</span> 15 novas · 39 atualizadas</span>
+          <b>04/12</b><span><span class="chip-ok">ok</span> 59 novas · 68 atualizadas</span>
+          <b>02/12</b><span><span class="chip-ok">ok</span> 141 novas · 148 atualizadas</span>
+          <b>21–30/11</b><span class="falha">Receita fora: usou o último arquivo guardado</span>
+        </div>
+      </div>
+      <div class="box" id="repo">
+        <h3>Repositório “outvision” <small>código</small></h3>
+        <ul><li>Site, regras da prospecção e estrutura do banco</li>
+          <li>Guarda o último arquivo baixado; reserva no repositório “obras”</li>
+          <li>Rotina dos mapas do IBGE (manual)</li></ul>
+      </div>
+    </div>
+  </section>
+
+  <!-- 3. banco -->
+  <section class="col">
+    <h2><i>3</i>Banco de dados · Supabase</h2>
+    <div class="stack">
+      <div class="box destaque" id="banco">
+        <h3>Banco (Postgres)</h3>
+        <div class="num"><div><b>36.767</b><span>obras no Pará</span></div><div><b>5.187</b><span>empresas</span></div><div><b>~4,5 mil</b><span>no radar</span></div></div>
+        <p style="margin-top:4px"><b>Radar</b> = obras ativas, iniciadas desde 2023, sem infraestrutura (estrada, ponte, rede…).</p>
+        <p>Também guarda: encaminhamentos, etapas e próximas ações, anotações, construtoras salvas e o registro de cada carga.</p>
+      </div>
+      <div class="box" id="acesso">
+        <h3>Login e permissões</h3>
+        <ul><li>Entrada com e-mail e senha (só quem o admin cadastra)</li>
+          <li><b>Admin</b> vê tudo; <b>representante</b> só as obras encaminhadas a ela</li>
+          <li>A regra fica no próprio banco: vale em qualquer aparelho</li></ul>
+      </div>
+    </div>
+  </section>
+
+  <!-- 4. site -->
+  <section class="col">
+    <h2><i>4</i>Site · Cloudflare</h2>
+    <div class="stack">
+      <div class="box escuro" id="site">
+        <h3>radar-obras…workers.dev <small>no ar</small></h3>
+        <p>Abre no navegador do tablet e do celular. <b>Publica sozinho</b> a cada mudança salva no GitHub.</p>
+      </div>
+      <div class="box" id="telas">
+        <h3>Telas</h3>
+        <div class="telas">
+          <div class="tela"><b>Todas as obras <em class="so-admin">ADMIN</em></b><span>Lista · Fichas · Quadro, filtros, News</span></div>
+          <div class="tela"><b>Minhas obras</b><span>etapa, próxima ação, anotações</span></div>
+          <div class="tela"><b>Construtoras</b><span>obras agrupadas, ★ minhas construtoras</span></div>
+          <div class="tela"><b>Insights <em class="so-admin">ADMIN</em></b><span>Demanda por marca · Mercado · Mapa</span></div>
+          <div class="tela"><b>Equipe <em class="so-admin">ADMIN</em></b><span>representante × etapa, paradas, vencidas</span></div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- 5. pessoas -->
+  <section class="col">
+    <h2><i>5</i>Quem usa</h2>
+    <div class="stack">
+      <div class="box destaque" id="admin">
+        <h3>Admin <small>Samuel</small></h3>
+        <ul><li>Vê todas as obras do radar</li><li>Encaminha obras às representantes</li><li>Acompanha a equipe e os Insights</li></ul>
+      </div>
+      <div class="box" id="reps">
+        <h3>Representantes</h3>
+        <ul><li>Veem só as obras encaminhadas</li><li>Marcam a etapa: nova → contato → visita → proposta → fechada/perdida</li><li>Registram próxima ação e anotações</li></ul>
+      </div>
+      <div class="box" id="marcas">
+        <h3>Marcas representadas</h3>
+        <div class="marcas"><span><i style="background:#c2621c"></i>Vibra</span><span><i style="background:#6250d6"></i>Mohawk</span><span><i style="background:#0e9384"></i>Lorenzetti</span><span><i style="background:#2d5c9c"></i>Assa Abloy</span></div>
+        <p>Cada obra mostra a marca da vez pela fase em que está.</p>
+      </div>
+    </div>
+  </section>
+</div>
+
+<div class="faixa">
+  <div class="box" id="dev">
+    <h3>Como o sistema evolui</h3>
+    <div class="fluxo-dev">
+      <div class="etapa"><b>Você, no tablet</b>pede a mudança</div><div class="seta">→</div>
+      <div class="etapa"><b>Claude</b>escreve, testa e salva</div><div class="seta">→</div>
+      <div class="etapa"><b>GitHub</b>guarda o código</div><div class="seta">→</div>
+      <div class="etapa"><b>No ar</b>Cloudflare publica o site; a rotina ajusta o banco</div>
+    </div>
+  </div>
+  <div class="box" id="futuro">
+    <h3>Em estudo <small style="font-weight:500;color:var(--mu);font-size:13px">ainda não existe</small></h3>
+    <div class="futuros">
+      <div class="box futuro"><h3 style="font-size:14px">Aviso no WhatsApp</h3><p>Representante recebe a obra encaminhada (Meta ou Twilio).</p></div>
+      <div class="box futuro"><h3 style="font-size:14px">Quadro, fase 2</h3><p>Arrastar cartões, histórico de etapas e tempo em cada uma.</p></div>
+      <div class="box futuro"><h3 style="font-size:14px">Contatos das empresas</h3><p>Telefone e e-mail das construtoras pela API do CNPJá.</p></div>
+    </div>
+  </div>
+</div>
+<footer><span>Hospedagem: GitHub, Supabase e Cloudflare (planos gratuitos).</span><span>Código no repositório samuelburlamaqui/outvision</span></footer>
+
+<script>
+  // setas entre as caixas: [de, para, rótulo, lado de saída, lado de chegada, fraca?]
+  const SETAS = [
+    ["receita", "rotina", "baixa|a cada ~3 dias", "r", "l"],
+    ["ibge", "repo", "mapas|(uma vez)", "r", "l", 1],
+    ["rotina", "banco", "grava obras|novas e|alteradas", "r", "l"],
+    ["banco", "site", "lê e salva,|com login", "r", "l"],
+    ["site", "admin", "tablet e|celular", "r", "l"],
+    ["telas", "reps", "tablet e|celular", "r", "l"],
+  ];
+  const svg = document.getElementById("setas"), base = document.body.getBoundingClientRect();
+  const ponto = (el, lado) => {
+    const r = el.getBoundingClientRect(), x0 = r.left - base.left, y0 = r.top - base.top;
+    return { r: [x0 + r.width, y0 + r.height / 2], l: [x0, y0 + r.height / 2], b: [x0 + r.width / 2, y0 + r.height], t: [x0 + r.width / 2, y0] }[lado];
+  };
+  let html = "";
+  for (const [a, b, rot, la, lb, fraca] of SETAS) {
+    const [x1, y1] = ponto(document.getElementById(a), la), [x2, y2] = ponto(document.getElementById(b), lb);
+    let d, lx, ly;
+    if (la === "b" && lb === "b") { const yb = Math.max(y1, y2) + 34; d = `M${x1},${y1 + 2} C${x1},${yb} ${x2},${yb} ${x2},${y2 + 6}`; lx = (x1 + x2) / 2; ly = yb - 4; }
+    else if (lb === "b") { d = `M${x1 + 2},${y1} C${x1 + 60},${y1} ${x2},${y2 + 80} ${x2},${y2 + 6}`; lx = x1 + 70; ly = y1 - 8; }
+    else { const k = Math.max(30, (x2 - x1) / 2); d = `M${x1 + 2},${y1} C${x1 + k},${y1} ${x2 - k},${y2} ${x2 - 6},${y2}`; lx = (x1 + x2) / 2; ly = Math.min(y1, y2) - 10; }
+    const linhas = rot.split("|"), y0 = ly - (linhas.length - 1) * 15 - 4;
+    html += `<path d="${d}" fill="none" stroke="${fraca ? "#8a91a3" : "#161c2d"}" stroke-width="${fraca ? 1.5 : 2}" ${fraca ? 'stroke-dasharray="5 4"' : ""} marker-end="url(#${fraca ? "ponta-f" : "ponta"})"/>`
+      + `<text x="${lx}" y="${y0}" text-anchor="middle" class="rot-seta${fraca ? " fraca" : ""}">${linhas.map((l, i) => `<tspan x="${lx}" dy="${i ? 15 : 0}">${l}</tspan>`).join("")}</text>`;
+  }
+  svg.insertAdjacentHTML("beforeend", html);
+</script>
+</body>
+</html>
