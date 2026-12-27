@@ -4,31 +4,30 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>radar de obras · checagem</title>
-<link rel="icon" href="icone.svg" type="image/svg+xml">
+<link rel="icon" href="marca/favicon.svg" type="image/svg+xml">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Sora:wght@400;700&family=Inter:wght@400;600&display=swap">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Urbanist:wght@500;700&display=swap">
 <style>
-:root { --bg: #f5f6f9; --surface: #fff; --fg: #161c2d; --muted: #5b6275; --line: #e1e4ec; --ok: #2f7a3e; --ok-bg: #e7f4ea; --erro: #a3271b; --erro-bg: #fde8e5; color-scheme: light; }
+:root { --bg: #f4f2ec; --surface: #fff; --fg: #1c2238; --muted: #5f6475; --line: #e4e1d6; --ok: #2f7a3e; --ok-bg: #e7f4ea; --erro: #a3271b; --erro-bg: #fde8e5; color-scheme: light; }
 * { box-sizing: border-box; }
-body { margin: 0; min-height: 100vh; background: var(--bg); color: var(--fg); font: 16px/1.5 Inter, system-ui, sans-serif;
+body { margin: 0; min-height: 100vh; background: var(--bg); color: var(--fg); font: 500 16px/1.5 Urbanist, system-ui, sans-serif;
   display: grid; place-items: center; padding: 24px max(16px, env(safe-area-inset-right)) 24px max(16px, env(safe-area-inset-left)); }
 main { width: min(520px, 100%); display: grid; gap: 20px; }
 .marca { display: flex; align-items: center; gap: 12px; }
-.marca img { width: 48px; height: 48px; }
-.marca span { font-family: Sora, Inter, sans-serif; font-size: 30px; letter-spacing: -0.01em; }
-.cartao { background: var(--surface); border: 1px solid var(--line); border-radius: 6px; padding: 20px; display: grid; gap: 12px; }
+.marca .ic { width: 62px; margin: -7px -9px -15px; } .marca .nm { height: 40px; }
+.cartao { background: var(--surface); border: 1px solid var(--line); border-radius: 22px; box-shadow: 0 16px 40px rgb(28 34 56 / .08); padding: 20px; display: grid; gap: 12px; }
 h1 { font-size: 18px; margin: 0; }
 p { margin: 0; color: var(--muted); }
 ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
-li { padding: 10px 12px; border-radius: 4px; background: var(--bg); }
+li { padding: 10px 12px; border-radius: 14px; background: var(--bg); }
 li.ok { background: var(--ok-bg); color: var(--ok); }
 li.erro { background: var(--erro-bg); color: var(--erro); }
 </style>
 </head>
 <body>
 <main>
-  <div class="marca"><img src="icone.svg" alt=""><span><b>radar</b> de obras</span></div>
+  <div class="marca"><img src="marca/icone-claro.svg" alt="" class="ic"><img src="marca/nome-claro.svg" alt="radar de obras" class="nm"></div>
   <section class="cartao">
     <h1>Site em construção</h1>
     <p>Esta página confere se a hospedagem está ligada ao banco de dados.</p>

@@ -125,7 +125,7 @@
   }
   function mostrarEntrada() {
     E.eu = null;
-    $("erro-entrada").hidden = true;
+    $("erro-entrada").hidden = true; $("aviso-entrada").hidden = true;
     mostrar("entrada");
     setTimeout(() => $("email").focus(), 50);
   }
@@ -246,6 +246,9 @@
     });
     E.sb.auth.onAuthStateChange((evento) => { if (evento === "SIGNED_OUT") mostrarEntrada(); });
     const { data } = await E.sb.auth.getSession();
+    let naoManter = false;
+    try { naoManter = localStorage.getItem("radar-manter") === "0" && !sessionStorage.getItem("radar-aberto"); } catch (e) { /* sem armazenamento */ }
+    if (data && data.session && naoManter) { await E.sb.auth.signOut(); return mostrarEntrada(); }
     if (data && data.session) await entrar(data.session.user);
     else mostrarEntrada();
   }
@@ -263,6 +266,9 @@
       return msg("Não foi possível carregar os dados (" + (e.message || e) + "). Recarregue a página.", { rotulo: "Sair", fn: sair });
     }
     $("eu-nome").textContent = E.eu.nome || E.eu.email;
+    $("eu-email").textContent = E.eu.nome ? E.eu.email || "" : "";
+    $("eu-inicial").textContent = ((E.eu.nome || E.eu.email || "?").trim()[0] || "?").toUpperCase();
+    try { sessionStorage.setItem("radar-aberto", "1"); } catch (e) { /* sem armazenamento */ }
     mostrar("app");
     rota();
   }
@@ -282,10 +288,24 @@
       return;
     }
     $("senha").value = "";
+    try { localStorage.setItem("radar-manter", $("manter").checked ? "1" : "0"); sessionStorage.setItem("radar-aberto", "1"); } catch (e) { /* sem armazenamento */ }
     await entrar(data.user);
   });
-  $("btn-sair").addEventListener("click", sair);
-  $("btn-senha").addEventListener("click", () => { $("nova-senha").value = ""; $("erro-senha").hidden = true; $("dlg-senha").showModal(); });
+  $("btn-sair").addEventListener("click", () => { abrirConta(false); sair(); });
+  // mostrar/ocultar a senha
+  $("ver-senha").addEventListener("click", () => {
+    const ver = $("senha").type === "password";
+    $("senha").type = ver ? "text" : "password";
+    $("ver-senha").setAttribute("aria-pressed", String(ver));
+    $("ver-senha").setAttribute("aria-label", ver ? "Ocultar senha" : "Mostrar senha");
+    $("ver-senha").innerHTML = `<svg class="ico"><use href="#i-${ver ? "olho-fechado" : "olho"}"/></svg>`;
+  });
+  // as contas são criadas pelo administrador; a senha nova também
+  $("esqueci").addEventListener("click", () => {
+    $("aviso-entrada").textContent = "Peça ao administrador do sistema para criar uma nova senha para você. Depois, troque-a em “Trocar senha”, no seu nome.";
+    $("aviso-entrada").hidden = false;
+  });
+  $("btn-senha").addEventListener("click", () => { abrirConta(false); $("nova-senha").value = ""; $("erro-senha").hidden = true; $("dlg-senha").showModal(); });
   $("btn-salvar-senha").addEventListener("click", async () => {
     const s = $("nova-senha").value;
     if (s.length < 8) { $("erro-senha").textContent = "A senha precisa ter pelo menos 8 caracteres."; $("erro-senha").hidden = false; return; }
@@ -313,9 +333,40 @@
     abas.push(["construtoras", "Construtoras", E.construtoras.size]);
     if (ehAdmin()) abas.push(["insights", "Insights", null]);
     if (ehAdmin()) abas.push(["equipe", "Equipe", E.perfis.length]);
+    const ICO_MENU = { todas: "radar", minhas: "pin", construtoras: "predio", insights: "grafico", equipe: "equipe" };
     $("abas").innerHTML = abas.map(([id, rot, n]) =>
-      `<a href="#${id}" ${E.vista === id ? 'aria-current="page"' : ""}>${esc(rot)}${n == null ? "" : ` <span class="cont">${nf.format(n)}</span>`}</a>`).join("");
+      `<a href="#${id}" ${E.vista === id ? 'aria-current="page"' : ""}>${ico(ICO_MENU[id])}<span>${esc(rot)}</span>${n == null ? "" : `<span class="cont">${nf.format(n)}</span>`}</a>`).join("");
+    const [tit, sub] = TITULOS[E.vista] ? TITULOS[E.vista](ehAdmin()) : ["", ""];
+    $("titulo-pagina").textContent = tit; $("sub-pagina").textContent = sub;
+    document.title = tit ? `${tit} · radar de obras` : "radar de obras";
   }
+  // título e subtítulo de cada página (os da lista são os do guia da marca)
+  const TITULOS = {
+    todas: () => ["Obras no radar", "Obras encontradas pelo CNO, prontas para prospectar."],
+    minhas: () => ["Minhas obras", "Obras encaminhadas para você, com a etapa e a próxima ação."],
+    construtoras: () => ["Construtoras", "Empresas responsáveis pelas obras, com as que estão na janela agora."],
+    insights: () => ["Insights", "Demanda prevista por marca, mercado e mapa das obras."],
+    equipe: () => ["Equipe", "Andamento das representantes e acesso ao sistema."],
+  };
+  // gaveta do menu (tablet em pé e celular)
+  function abrirMenu(abrir) {
+    $("tela-app").classList.toggle("menu-aberto", abrir);
+    $("veu").hidden = !abrir;
+    $("btn-menu").setAttribute("aria-expanded", String(abrir));
+    if (abrir) { const a = $("abas").querySelector('[aria-current="page"]') || $("abas").querySelector("a"); if (a) a.focus(); }
+  }
+  $("btn-menu").addEventListener("click", () => abrirMenu(!$("tela-app").classList.contains("menu-aberto")));
+  $("veu").addEventListener("click", () => abrirMenu(false));
+  $("abas").addEventListener("click", (ev) => { if (ev.target.closest("a")) abrirMenu(false); });
+  // menu da conta (avatar)
+  function abrirConta(abrir) { $("menu-conta").hidden = !abrir; $("btn-conta").setAttribute("aria-expanded", String(abrir)); }
+  $("btn-conta").addEventListener("click", (ev) => { ev.stopPropagation(); abrirConta($("menu-conta").hidden); });
+  document.addEventListener("click", (ev) => { if (!$("menu-conta").hidden && !ev.target.closest(".conta")) abrirConta(false); });
+  document.addEventListener("keydown", (ev) => {
+    if (ev.key !== "Escape") return;
+    if (!$("menu-conta").hidden) abrirConta(false);
+    if ($("tela-app").classList.contains("menu-aberto")) abrirMenu(false);
+  });
 
   // ------------------------------------------------------------ listas de obras
   function filtrosPadrao(v) {

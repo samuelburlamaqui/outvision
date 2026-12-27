@@ -1,155 +1,53 @@
-#!/usr/bin/env python3
-"""Gera os arquivos da marca Radar de Obras (SVG com texto em curvas).
-
-Uso:
-    python marca/gerar_marca.py <pasta_com_fontes_Sora> <pasta_saida>
-
-Precisa de: fonttools, uharfbuzz. Fonte: Sora (Google Fonts, licença OFL),
-arquivos Sora-Regular.ttf / Sora-Bold.ttf ou os .ttf baixados do Google Fonts.
-"""
-from __future__ import annotations
-
-import os
-import sys
-
-import uharfbuzz as hb
-from fontTools.pens.svgPathPen import SVGPathPen
-from fontTools.pens.transformPen import TransformPen
-from fontTools.ttLib import TTFont
-
-# ------------------------------------------------------------------ cores da marca
-OURO = "#E9A93C"            # cor da marca (fundo do ícone, botão principal)
-OURO_CLARO = "#FDF3DF"      # fundos suaves (item selecionado)
-OURO_TEXTO = "#8A5A00"      # ouro escuro para texto e links sobre branco
-MARINHO = "#161C2D"         # azul-marinho quase preto (traço do ícone, texto)
-BRANCO = "#FFFFFF"          # texto da marca sobre fundo marinho
-FUNDO_ESCURO = MARINHO
-
-
-def icone_svg(tamanho: int = 512, fundo: str = OURO, tinta: str = MARINHO, canto: float = 116,
-              x0: float = 0, y0: float = 0, so_desenho: bool = False) -> str:
-    """Ícone: tela de radar com o ponteiro varrendo e um bloco (a obra) recém-detectado.
-
-    Desenhado numa grade de 512; `tamanho` escala tudo.
-    """
-    import math
-
-    k = tamanho / 512
-    cx = cy = 256
-    R = 178                     # aro externo
-    r_int = 86                  # anel interno
-    sw = 28                     # espessura do aro
-
-    def ponto(ang: float, r: float) -> tuple[float, float]:
-        a = math.radians(ang)   # 0° = direita, sentido horário (eixo y do SVG para baixo)
-        return cx + r * math.cos(a), cy + r * math.sin(a)
-
-    ponteiro, rastro = -35, 95  # ponteiro a -35°; rastro de 95° atrás dele (anti-horário)
-    rr = R - sw / 2
-    x1, y1 = ponto(ponteiro - rastro, rr)
-    x2, y2 = ponto(ponteiro, rr)
-    bx, by = ponto(ponteiro - 42, 128)  # a obra, entre os anéis, logo atrás do ponteiro
-    lado = 44
-
-    partes = []
-    if not so_desenho:
-        partes.append(f'<rect width="512" height="512" rx="{canto}" fill="{fundo}"/>')
-    partes += [
-        # rastro da varredura
-        f'<path d="M {cx} {cy} L {x1:.1f} {y1:.1f} A {rr} {rr} 0 0 1 {x2:.1f} {y2:.1f} Z" '
-        f'fill="{tinta}" fill-opacity="0.3"/>',
-        # anéis
-        f'<circle cx="{cx}" cy="{cy}" r="{r_int}" fill="none" stroke="{tinta}" stroke-width="16"/>',
-        f'<circle cx="{cx}" cy="{cy}" r="{R}" fill="none" stroke="{tinta}" stroke-width="{sw}"/>',
-        # ponteiro e centro
-        f'<path d="M {cx} {cy} L {x2:.1f} {y2:.1f}" stroke="{tinta}" stroke-width="18" stroke-linecap="round"/>',
-        f'<circle cx="{cx}" cy="{cy}" r="24" fill="{tinta}"/>',
-        # a obra
-        f'<rect x="{bx - lado / 2:.1f}" y="{by - lado / 2:.1f}" width="{lado}" height="{lado}" rx="9" fill="{tinta}"/>',
-    ]
-    return (f'<g transform="translate({x0} {y0}) scale({k:.5f})">' + "".join(partes) + "</g>")
-
-
-class Texto:
-    def __init__(self, caminho_ttf: str):
-        self.tt = TTFont(caminho_ttf)
-        self.glyphset = self.tt.getGlyphSet()
-        self.ordem = self.tt.getGlyphOrder()
-        self.upem = self.tt["head"].unitsPerEm
-        self.xh = getattr(self.tt["OS/2"], "sxHeight", 0) or 0.5 * self.upem
-        blob = hb.Blob.from_file_path(caminho_ttf)
-        self.hbfont = hb.Font(hb.Face(blob))
-
-    def caminho(self, texto: str, tam: float, x: float, base: float, espaco: float = 0) -> tuple[str, float]:
-        """Retorna (path d, largura) do texto em curvas, com kerning (HarfBuzz)."""
-        buf = hb.Buffer()
-        buf.add_str(texto)
-        buf.guess_segment_properties()
-        hb.shape(self.hbfont, buf, {"kern": True, "liga": True})
-        s = tam / self.upem
-        ds, cx = [], x
-        for info, pos in zip(buf.glyph_infos, buf.glyph_positions):
-            nome = self.ordem[info.codepoint]
-            pen = SVGPathPen(self.glyphset)
-            self.glyphset[nome].draw(TransformPen(pen, (s, 0, 0, -s, cx + pos.x_offset * s, base - pos.y_offset * s)))
-            if pen.getCommands():
-                ds.append(pen.getCommands())
-            cx += pos.x_advance * s + espaco
-        return " ".join(ds), cx - x - espaco
-
-
-def logo_svg(bold: Texto, regular: Texto, cor_texto: str, altura: int = 128, fundo: str | None = None,
-             cor_icone: str = OURO, tinta_icone: str = MARINHO) -> tuple[str, float, float]:
-    tam = altura * 0.56
-    pad = altura * 0.22 if fundo else 0
-    xt = pad + altura + altura * 0.26
-    cy = pad + altura / 2
-    base = cy + bold.xh * tam / bold.upem / 2      # centraliza a altura-x no ícone
-    d1, w1 = bold.caminho("radar", tam, xt, base, espaco=-tam * 0.01)
-    d2, w2 = regular.caminho("de obras", tam, xt + w1 + tam * 0.24, base)
-    largura = xt + w1 + tam * 0.24 + w2 + pad
-    alt_total = altura + 2 * pad
-    corpo = []
-    if fundo:
-        corpo.append(f'<rect width="{largura:.1f}" height="{alt_total:.1f}" fill="{fundo}"/>')
-    corpo.append(icone_svg(altura, fundo=cor_icone, tinta=tinta_icone, x0=pad, y0=pad))
-    corpo.append(f'<path d="{d1}" fill="{cor_texto}"/><path d="{d2}" fill="{cor_texto}"/>')
-    svg = (f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {largura:.1f} {alt_total:.1f}" '
-           f'width="{largura:.0f}" height="{alt_total:.0f}" role="img" aria-label="Radar de Obras">'
-           + "".join(corpo) + "</svg>")
-    return svg, largura, alt_total
-
-
-def achar_fonte(pasta: str, peso: int) -> str:
-    nomes = {400: ["Sora-Regular.ttf", "xMQOuFFYT72X5wkB_18qmnndmSdSnn-K.ttf"],
-             700: ["Sora-Bold.ttf", "xMQOuFFYT72X5wkB_18qmnndmSe1mX-K.ttf"]}[peso]
-    for n in nomes:
-        p = os.path.join(pasta, n)
-        if os.path.exists(p):
-            return p
-    raise SystemExit(f"Fonte Sora {peso} não encontrada em {pasta}")
-
-
-def main() -> int:
-    fontes, saida = sys.argv[1], sys.argv[2]
-    os.makedirs(saida, exist_ok=True)
-    bold, regular = Texto(achar_fonte(fontes, 700)), Texto(achar_fonte(fontes, 400))
-
-    def salvar(nome: str, conteudo: str) -> None:
-        with open(os.path.join(saida, nome), "w", encoding="utf-8") as f:
-            f.write(conteudo)
-        print("escrito", nome)
-
-    salvar("icone.svg", '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512" '
-                        'role="img" aria-label="Radar de Obras">' + icone_svg() + "</svg>")
-    salvar("icone-escuro.svg", '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512" '
-                               'role="img" aria-label="Radar de Obras">'
-                               + icone_svg(fundo=MARINHO, tinta=OURO) + "</svg>")
-    salvar("logo.svg", logo_svg(bold, regular, MARINHO)[0])
-    salvar("logo-fundo-escuro.svg", logo_svg(bold, regular, BRANCO)[0])
-    salvar("logo-com-fundo.svg", logo_svg(bold, regular, MARINHO, fundo="#FFFFFF")[0])
-    return 0
-
-
-if __name__ == "__main__":
-    raise SystemExit(main())
+"""Monta as versões da marca nova a partir do SVG do designer (logo-principal-card.svg).
+Uso: python gerar_marca_nova.py <svg de origem> <pasta de saída>"""
+import re, sys, os
+src, out = sys.argv[1], sys.argv[2]
+s = open(src, encoding="utf-8").read()
+defs = {m.group(1): m.group(0) for m in re.finditer(r'<(?:linearGradient|radialGradient|filter) id="([^"]+)".*?</(?:linearGradient|radialGradient|filter)>', s, re.S)}
+ini = s.index('<circle cx="50" cy="50" r="44"'); fim = s.index('</g>', ini)
+icone = s[ini:fim]                                   # o radar, em coordenadas 0–100 (centro 50,50; raio 44)
+paths = re.findall(r'<path d="[^"]+" fill="[^"]+"(?: fill-opacity="[^"]+")?/>', s)
+radar = next(p for p in paths if p.startswith('<path d="M161.03'))
+deobras = next(p for p in paths if p.startswith('<path d="M185 '))
+prosp = next(p for p in paths if p.startswith('<path d="M46.54'))
+traco = '<rect x="161" y="137.0" width="16.0" height="3.0" rx="1.5" fill="#F5332C"/>'
+cor = lambda p, c: re.sub(r'fill="[^"]+"', f'fill="{c}"', p, count=1)
+def d(*ids): return "<defs>" + "".join(defs[i] for i in ids) + "</defs>"
+def svg(vb, corpo, w=None, h=None, rotulo="radar de obras"):
+    x, y, ww, hh = vb
+    return (f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="{x} {y} {ww} {hh}" width="{w or ww}" height="{h or hh}" role="img" aria-label="{rotulo}">' + corpo + "</svg>\n")
+def salva(nome, txt): open(os.path.join(out, nome), "w", encoding="utf-8").write(txt)
+VB_ICONE = (-12, -8, 124, 132)                       # inclui a sombra
+for fundo, sombra in (("escuro", "fSh"), ("claro", "fShL")):
+    salva(f"icone-{fundo}.svg", svg(VB_ICONE, d("gDisc", "gRim", "gSw", sombra, "fGlow") + f'<g filter="url(#{sombra})">{icone}</g>'))
+    cr, cd = ("#FFFFFF", "#CCC8B9") if fundo == "escuro" else ("#1C2238", "#1C2238")
+    palavra = cor(radar, cr) + traco + cor(deobras, cd)
+    salva(f"nome-{fundo}.svg", svg((160, 80, 130, 64), palavra))
+    # horizontal: ícone à esquerda, nome à direita (mesma proporção do cartão do designer)
+    horiz = (d("gDisc", "gRim", "gSw", sombra, "fGlow") + f'<g transform="translate(72,70) scale(0.92)" filter="url(#{sombra})">{icone}</g>'
+             + f'<g transform="translate(26,0)">{palavra}</g>')
+    salva(f"logo-horizontal-{fundo}.svg", svg((64, 64, 258, 116), horiz))
+    # vertical: ícone em cima, nome embaixo, centralizados
+    vert = (d("gDisc", "gRim", "gSw", sombra, "fGlow") + f'<g transform="translate(30,0)" filter="url(#{sombra})">{icone}</g>'
+            + f'<g transform="translate(-145,30)">{palavra}</g>')
+    salva(f"logo-vertical-{fundo}.svg", svg((4, -8, 152, 190), vert))
+# cartão principal do designer, como veio
+salva("logo-principal-card.svg", s)
+# ícone de app: quadrado vermelho com brilho e o radar no centro
+app = (d("gDisc", "gRim", "gSw", "gOr", "gGl", "fSh2", "fGlow") + '<rect width="512" height="512" rx="114" fill="url(#gOr)"/>'
+       + '<rect width="512" height="256" rx="114" fill="url(#gGl)"/>'
+       + f'<g transform="translate(91,91) scale(3.3)" filter="url(#fSh2)">{icone}</g>')
+salva("icone-app.svg", svg((0, 0, 512, 512), app))
+# foto de perfil (Instagram, WhatsApp): círculo vermelho ou azul
+salva("perfil-vermelho.svg", svg((0, 0, 512, 512), d("gDisc", "gRim", "gSw", "gOr", "fSh2", "fGlow") + '<circle cx="256" cy="256" r="256" fill="url(#gOr)"/>'
+      + f'<g transform="translate(114,114) scale(2.84)" filter="url(#fSh2)">{icone}</g>'))
+salva("perfil-azul.svg", svg((0, 0, 512, 512), d("gDisc", "gRim", "gSw", "gNavy", "fSh2", "fGlow") + '<circle cx="256" cy="256" r="256" fill="url(#gNavy)"/>'
+      + f'<g transform="translate(114,114) scale(2.84)" filter="url(#fSh2)">{icone}</g>'))
+# favicon simplificado (16–32 px): sem brilhos nem sombras, que viram borrão em tamanho pequeno
+fav = ('<defs><linearGradient id="r" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#FF5A4F"/><stop offset="1" stop-color="#E02A22"/></linearGradient></defs>'
+       '<rect width="64" height="64" rx="15" fill="url(#r)"/><circle cx="32" cy="32" r="22" fill="#1C2238"/>'
+       '<circle cx="32" cy="32" r="13" fill="none" stroke="#CCC8B9" stroke-opacity=".55" stroke-width="2"/>'
+       '<path d="M32 32 L54 32 A22 22 0 0 0 43 12.95 Z" fill="#F5332C" fill-opacity=".75"/>'
+       '<path d="M32 32 L43 12.95" stroke="#FF8A80" stroke-width="3" stroke-linecap="round"/><circle cx="32" cy="32" r="3" fill="#FF5A4F"/>')
+salva("favicon.svg", svg((0, 0, 64, 64), fav))
+print("ok:", sorted(os.listdir(out)))
