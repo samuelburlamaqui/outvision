@@ -318,7 +318,7 @@
   function rota() {
     if (!E.eu) return;
     let v = (location.hash || "").replace("#", "");
-    if (!["todas", "minhas", "construtoras", "insights", "equipe"].includes(v) || (!ehAdmin() && ["todas", "insights", "equipe"].includes(v))) v = ehAdmin() ? "todas" : "minhas";
+    if (!["todas", "minhas", "construtoras", "importacao", "insights", "equipe"].includes(v) || (!ehAdmin() && ["todas", "importacao", "insights", "equipe"].includes(v))) v = ehAdmin() ? "todas" : "minhas";
     E.vista = v;
     if (location.hash.replace("#", "") !== v) history.replaceState(null, "", "#" + v);
     renderAbas();
@@ -331,9 +331,10 @@
     if (ehAdmin()) abas.push(["todas", "Todas as obras", [...E.obras.values()].filter((o) => o.recorte).length]);
     abas.push(["minhas", "Minhas obras", minhas]);
     abas.push(["construtoras", "Construtoras", E.construtoras.size]);
+    if (ehAdmin()) abas.push(["importacao", "Importação", null]);
     if (ehAdmin()) abas.push(["insights", "Insights", null]);
     if (ehAdmin()) abas.push(["equipe", "Equipe", E.perfis.length]);
-    const ICO_MENU = { todas: "radar", minhas: "pin", construtoras: "predio", insights: "grafico", equipe: "equipe" };
+    const ICO_MENU = { todas: "radar", minhas: "pin", construtoras: "predio", importacao: "importar", insights: "grafico", equipe: "equipe" };
     $("abas").innerHTML = abas.map(([id, rot, n]) =>
       `<a href="#${id}" ${E.vista === id ? 'aria-current="page"' : ""}>${ico(ICO_MENU[id])}<span>${esc(rot)}</span>${n == null ? "" : `<span class="cont">${nf.format(n)}</span>`}</a>`).join("");
     const [tit, sub] = TITULOS[E.vista] ? TITULOS[E.vista](ehAdmin()) : ["", ""];
@@ -345,6 +346,7 @@
     todas: () => ["Obras no radar", "Obras prontas para prospectar."],
     minhas: () => ["Minhas obras", "Obras encaminhadas para você, com a etapa e a próxima ação."],
     construtoras: () => ["Construtoras", "Empresas responsáveis pelas obras, com as que estão na janela agora."],
+    importacao: () => ["Importação de construtoras", "Em teste: cruze uma planilha de construtoras com as obras ativas de cada CNPJ."],
     insights: () => ["Insights", "Demanda prevista por marca, mercado e mapa das obras."],
     equipe: () => ["Equipe", "Andamento das representantes e acesso ao sistema."],
   };
@@ -393,6 +395,7 @@
     if (E.vista === "equipe") return renderEquipe();
     if (E.vista === "construtoras") return renderConstrutoras();
     if (E.vista === "insights") return renderInsights();
+    if (E.vista === "importacao") return renderImportacao();
     const f = (E.filtros[E.vista] = E.filtros[E.vista] || filtrosPadrao(E.vista));
     const base = baseDaVista();
     const porMun = {}, porDest = {};
@@ -1690,16 +1693,409 @@
     toast("Equipe atualizada");
   }
 
+  // ------------------------------------------------------------ importação de construtoras (em teste, só admin)
+  // O admin envia uma planilha de construtoras (como vem da fábrica) e cada CNPJ é cruzado com as obras
+  // ativas no CNO. Prioridade: Alta = tem obra nova (cadastrada há até 6 meses) em andamento;
+  // Média = tem obra do radar em andamento; Baixa = só obras ativas no fim ou fora do radar.
+  // Pontos (para ordenar dentro da prioridade): cada obra do radar vale pela novidade do cadastro
+  // (até 3 meses 5 · até 6 meses 3 · até 1 ano 2 · até 2 anos 1 · mais 0,5), vezes 1 em andamento,
+  // 0,6 na finalização e 0,2 se provavelmente concluída.
+  const IMP = { lista: null, atual: null, itens: [], res: [], filtrada: [], mostradas: 0, previa: null, carregando: false, f: null };
+  const IMP_NOVA_DIAS = 180;
+  const IMP_PRIO = { alta: "Alta", media: "Média", baixa: "Baixa", sem: "Sem obra ativa" };
+  const IMP_ORDEM = { alta: 0, media: 1, baixa: 2, sem: 3 };
+  const IMP_COLUNAS = [
+    ["cnpj", /^cnpj/], ["nome", /^(nome|razao|cliente|empresa|construtor)/], ["cidade", /^(cidade|municipio)/],
+    ["situacao", /^situa/], ["ultimo_fat", /^ult\w* fat|^faturamento/], ["representante", /^represent/],
+    ["telefone", /^(telefone|fone|celular|tel)\b/], ["contato", /^contato/], ["cep", /^cep\b/], ["codigo", /^cod(igo)?\b/],
+  ];
+  const IMP_ROTULO = { cnpj: "CNPJ", nome: "Nome", cidade: "Cidade", situacao: "Situação", ultimo_fat: "Último faturamento",
+    representante: "Representante", telefone: "Telefone", contato: "Contato", cep: "CEP", codigo: "Código" };
+  const impFiltros = () => ({ busca: "", cidade: "", situacao: "", rep: "", prio: "", soNova: false });
+  const emBlocosImp = (lista, n) => Array.from({ length: Math.ceil(lista.length / n) }, (_, i) => lista.slice(i * n, i * n + n));
+  const normCab = (s) => sem(String(s ?? "")).replace(/[^a-z0-9]+/g, " ").trim();
+  const chaveSit = (s) => sem(s || "").trim();
+
+  function cnpjValido(c) {
+    if (!/^\d{14}$/.test(c) || /^(\d)\1{13}$/.test(c)) return false;
+    const dv = (n) => { let s = 0, p = n - 7; for (let i = 0; i < n; i++) { s += Number(c[i]) * p--; if (p < 2) p = 9; } const r = s % 11; return r < 2 ? 0 : 11 - r; };
+    return dv(12) === Number(c[12]) && dv(13) === Number(c[13]);
+  }
+  function dataDaPlanilha(v) {
+    if (v instanceof Date && !isNaN(v)) return v.toISOString().slice(0, 10);
+    const s = String(v ?? "").trim(), m = s.match(/^(\d{1,2})\/(\d{1,2})\/(\d{2}|\d{4})$/);
+    if (m) return `${m[3].length === 2 ? "20" + m[3] : m[3]}-${m[2].padStart(2, "0")}-${m[1].padStart(2, "0")}`;
+    return /^\d{4}-\d{2}-\d{2}/.test(s) ? s.slice(0, 10) : null;
+  }
+  // linhas da planilha → construtoras (só CNPJs válidos, sem repetir)
+  function lerConstrutoras(linhas) {
+    // linha de títulos: entre as 30 primeiras, a que tem uma coluna CNPJ e mais colunas conhecidas
+    let iCab = -1, melhor = 0;
+    linhas.slice(0, 30).forEach((r, i) => {
+      const hs = (r || []).map(normCab).filter((h) => h && h.length <= 40);
+      if (!hs.some((h) => /^cnpj\b/.test(h))) return;
+      const n = IMP_COLUNAS.filter(([, re]) => hs.some((h) => re.test(h))).length;
+      if (n > melhor) { melhor = n; iCab = i; }
+    });
+    if (iCab < 0) throw new Error("Não achei a coluna CNPJ. A linha de títulos da tabela precisa ter uma coluna chamada “CNPJ”.");
+    const mapa = {}, extras = [];
+    linhas[iCab].forEach((x, j) => {
+      const h = normCab(x);
+      if (!h) return;
+      const k = IMP_COLUNAS.find(([campo, re]) => !(campo in mapa) && re.test(h));
+      if (k) mapa[k[0]] = j; else extras.push([String(x).trim(), j]);
+    });
+    const val = (v) => (v instanceof Date ? v.toISOString().slice(0, 10) : v);
+    const itens = [], invalidos = [], vistos = new Set();
+    let repetidos = 0;
+    for (let i = iCab + 1; i < linhas.length; i++) {
+      const r = linhas[i] || [];
+      if (!r.some((x) => x !== null && x !== "")) continue;
+      const bruto = r[mapa.cnpj];
+      let c = String(bruto ?? "").replace(/\D/g, "");
+      if (typeof bruto === "number" && c.length >= 12 && c.length < 14) c = c.padStart(14, "0"); // Excel tira os zeros da frente
+      if (!c) continue;
+      if (!cnpjValido(c)) { invalidos.push(i + 1); continue; }
+      if (vistos.has(c)) { repetidos++; continue; }
+      vistos.add(c);
+      const txt = (campo) => { const v = mapa[campo] == null ? null : r[mapa[campo]]; return v == null || v === "" ? null : String(val(v)).trim() || null; };
+      const ex = {};
+      extras.forEach(([nome, j]) => { const v = r[j]; if (v != null && v !== "") ex[nome] = val(v); });
+      itens.push({ linha: i + 1, cnpj: c, nome: txt("nome"), cidade: txt("cidade"), situacao: txt("situacao"),
+        ultimo_fat: mapa.ultimo_fat == null ? null : dataDaPlanilha(r[mapa.ultimo_fat]), representante: txt("representante"),
+        telefone: txt("telefone"), contato: txt("contato"), cep: txt("cep"), codigo: txt("codigo"), extras: Object.keys(ex).length ? ex : null });
+    }
+    return { itens, invalidos, repetidos, colunas: Object.keys(mapa), extras: extras.map((e) => e[0]) };
+  }
+
+  function pontuarImp(it, obras, emp) {
+    const lst = obras.map((x) => {
+      const ini = x.data_inicio ? new Date(x.data_inicio + "T00:00:00") : null;
+      const meses = ini ? Math.max(0, (HOJE - ini) / 86400000 / 30.44) : null;
+      const pct = meses == null ? null : (100 * meses) / (Number(x.prazo_meses) || 12);
+      const dias = x.data_registro ? Math.round((HOJE - new Date(x.data_registro + "T00:00:00")) / 86400000) : null;
+      return { ...x, o: x.no_radar ? E.obras.get(x.cno) : null, pct, dias, fase: pct == null ? "Sem data de início" : FASES.find((f) => pct < f[0])[1] };
+    }).sort((a, b) => (b.no_radar - a.no_radar) || (a.dias ?? 1e9) - (b.dias ?? 1e9));
+    const radar = lst.filter((x) => x.no_radar), fora = lst.length - radar.length;
+    const andamento = radar.filter((x) => x.pct == null || x.pct < 115);
+    const novas = andamento.filter((x) => x.dias != null && x.dias <= IMP_NOVA_DIAS);
+    const rec = (d) => (d == null ? 0.5 : d <= 90 ? 5 : d <= 180 ? 3 : d <= 365 ? 2 : d <= 730 ? 1 : 0.5);
+    const etapa = (p) => (p == null ? 1 : p >= 115 ? 0.2 : p >= 95 ? 0.6 : 1);
+    const pontos = Math.round(radar.reduce((s, x) => s + rec(x.dias) * etapa(x.pct), 0) * 10) / 10;
+    const prio = novas.length ? "alta" : andamento.length ? "media" : lst.length ? "baixa" : "sem";
+    const recente = lst.filter((x) => x.data_registro).sort((a, b) => b.data_registro.localeCompare(a.data_registro))[0] || null;
+    const pl = (n, s, p) => `${nf.format(n)} ${n === 1 ? s : p}`;
+    let motivo;
+    if (prio === "alta") motivo = `${pl(novas.length, "obra nova", "obras novas")} em andamento (cadastro nos últimos 6 meses)` +
+      (andamento.length > novas.length ? ` · mais ${pl(andamento.length - novas.length, "em andamento", "em andamento")}` : "");
+    else if (prio === "media") motivo = `${pl(andamento.length, "obra em andamento", "obras em andamento")}, nenhuma cadastrada nos últimos 6 meses`;
+    else if (prio === "baixa") motivo = [radar.length ? `${pl(radar.length, "obra ativa", "obras ativas")} já no fim ou provavelmente concluída${radar.length === 1 ? "" : "s"}` : "",
+      fora ? `${pl(fora, "obra ativa", "obras ativas")} fora do radar (sem área, antes de 2023 ou infraestrutura)` : ""].filter(Boolean).join(" · ");
+    else motivo = emp && emp.obras_total ? `nenhuma obra ativa · ${pl(emp.obras_total, "obra", "obras")} no histórico do Pará${emp.ultima_obra ? `, a última iniciada em ${emp.ultima_obra.slice(0, 4)}` : ""}`
+      : "nenhuma obra registrada no Pará com esse CNPJ";
+    const viaRaiz = lst.length > 0 && lst.every((x) => x.via_raiz);
+    const nome = it.nome || (emp && emp.nome) || "CNPJ " + fmtCnpj(it.cnpj);
+    return { it, emp, obras: lst, radar: radar.length, fora, andamento: andamento.length, novas: novas.length, pontos, prio, recente, motivo, viaRaiz,
+      nome: titulo(nome), sit: it.situacao ? titulo(it.situacao) : "", chaveSit: chaveSit(it.situacao),
+      busca: sem([nome, it.cnpj, fmtCnpj(it.cnpj), it.cidade, it.codigo, it.contato, it.representante, emp && emp.nome].join(" ")) };
+  }
+
+  async function carregarImportacoes() {
+    const { data, error } = await E.sb.from("importacoes").select("id,nome,criado_em,linhas").order("criado_em", { ascending: false });
+    if (error) throw error;
+    IMP.lista = data || [];
+  }
+  async function abrirImportacao(id) {
+    IMP.atual = id; IMP.res = []; IMP.f = impFiltros(); IMP.carregando = true;
+    desenharImportacao();
+    try {
+      const itens = await paginar(() => E.sb.from("importacao_itens")
+        .select("linha,cnpj,nome,cidade,situacao,ultimo_fat,representante,telefone,contato,cep,codigo,extras").eq("importacao_id", id).order("linha"));
+      const cnpjs = itens.map((x) => x.cnpj), porCnpj = new Map();
+      for (const bloco of emBlocosImp(cnpjs, 400)) {
+        (await rpcTudo("obras_ativas_dos_cnpjs", { p_cnpjs: bloco })).forEach((x) => {
+          if (!porCnpj.has(x.cnpj)) porCnpj.set(x.cnpj, []);
+          porCnpj.get(x.cnpj).push(x);
+        });
+      }
+      const hist = new Map();
+      const partes = await Promise.all(emBlocosImp([...new Set(cnpjs.map((c) => c.slice(0, 8)))], 150)
+        .map((b) => E.sb.from("empresas").select("cnpj_basico,nome,obras_total,primeira_obra,ultima_obra").in("cnpj_basico", b)));
+      for (const { data, error } of partes) { if (error) throw error; (data || []).forEach((e) => hist.set(e.cnpj_basico, e)); }
+      if (IMP.atual !== id) return;
+      IMP.itens = itens;
+      IMP.res = itens.map((it) => pontuarImp(it, porCnpj.get(it.cnpj) || [], hist.get(it.cnpj.slice(0, 8))));
+    } catch (e) {
+      falha(e, "Não foi possível abrir a importação");
+    } finally {
+      if (IMP.atual === id) { IMP.carregando = false; desenharImportacao(); }
+    }
+  }
+
+  async function renderImportacao() {
+    const c = $("conteudo");
+    if (IMP.lista == null) {
+      c.innerHTML = `<p class="vazio">Carregando as importações…</p>`;
+      try { await carregarImportacoes(); } catch (e) {
+        c.innerHTML = `<p class="vazio">A área de importação ainda está sendo preparada no banco. Volte em alguns minutos e recarregue a página.</p>`;
+        return console.warn("importação indisponível", e);
+      }
+      if (E.vista !== "importacao") return;
+      if (IMP.atual == null && IMP.lista.length) return abrirImportacao(IMP.lista[0].id);
+    }
+    desenharImportacao();
+  }
+  function desenharImportacao() {
+    if (E.vista !== "importacao") return;
+    const lista = IMP.lista || [];
+    const opcoes = lista.length
+      ? lista.map((x) => `<option value="${x.id}" ${x.id === IMP.atual ? "selected" : ""}>${esc(x.nome)} · ${dataBR(x.criado_em)} · ${nf.format(x.linhas)} construtoras</option>`).join("")
+      : `<option value="">Nenhuma importação ainda</option>`;
+    $("conteudo").innerHTML = `
+      <section class="painel imp-barra" aria-label="Importações">
+        <div class="linha">
+          <div class="campo largo"><label for="imp-sel">Importação</label><select id="imp-sel" ${lista.length ? "" : "disabled"}>${opcoes}</select></div>
+          <div class="imp-acoes">
+            <button type="button" class="btn primario" id="imp-enviar">${ico("importar")}Enviar planilha</button>
+            ${IMP.atual != null ? `<button type="button" class="btn" id="imp-excluir">Excluir</button>` : ""}
+          </div>
+        </div>
+        <input type="file" id="imp-arquivo" accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" hidden>
+        <p class="dica-imp">Planilha <b>.xlsx</b> com uma coluna <b>CNPJ</b>. Também são lidas, se existirem: nome, cidade, situação, último faturamento,
+          representante, telefone, contato, CEP e código. As outras colunas ficam guardadas como vieram.</p>
+      </section>
+      <div id="imp-previa">${previaImp()}</div>
+      <div id="imp-corpo">${IMP.carregando ? `<p class="vazio">Cruzando os CNPJs com as obras…</p>` : IMP.atual == null
+        ? (lista.length || IMP.previa ? "" : `<p class="vazio">Envie uma planilha de construtoras para ver quais têm obras novas e merecem contato primeiro.</p>`)
+        : corpoImp()}</div>`;
+    if (IMP.atual != null && !IMP.carregando) aplicarImp();
+  }
+  function previaImp() {
+    const p = IMP.previa;
+    if (!p) return "";
+    if (p.erro) return `<section class="painel previa"><div class="aviso erro">${esc(p.erro)}</div><div class="acoes-previa"><button type="button" class="btn" id="imp-cancelar">Fechar</button></div></section>`;
+    const amostra = (l) => l.slice(0, 8).join(", ") + (l.length > 8 ? "…" : "");
+    return `<section class="painel previa" aria-label="Conferir a planilha">
+      <h3>Conferir antes de salvar</h3>
+      <p><b>${esc(p.nome)}</b>: ${nf.format(p.itens.length)} construtora${p.itens.length === 1 ? "" : "s"} com CNPJ válido${p.invalidos.length
+        ? ` · ${nf.format(p.invalidos.length)} com CNPJ inválido, que ficam de fora (linha${p.invalidos.length === 1 ? "" : "s"} ${amostra(p.invalidos)})` : ""}${p.repetidos
+        ? ` · ${nf.format(p.repetidos)} CNPJ${p.repetidos === 1 ? "" : "s"} repetido${p.repetidos === 1 ? "" : "s"} (fica a primeira linha)` : ""}.</p>
+      <p class="colunas-imp">Colunas lidas: ${p.colunas.map((k) => `<span class="papel">${esc(IMP_ROTULO[k])}</span>`).join(" ")}${p.extras.length
+        ? `<br><span class="fraco">Guardadas como vieram: ${esc(p.extras.join(", "))}</span>` : ""}</p>
+      <div class="acoes-previa">
+        <button type="button" class="btn primario" id="imp-salvar" ${p.itens.length ? "" : "disabled"}>Salvar e cruzar com as obras</button>
+        <button type="button" class="btn" id="imp-cancelar">Cancelar</button>
+      </div>
+    </section>`;
+  }
+  function corpoImp() {
+    const r = IMP.res, f = IMP.f;
+    const conta = (fn) => r.filter(fn).length;
+    const inat = (x) => /^inativ/.test(x.chaveSit);
+    const opt = (pares, sel) => pares.map(([v, rot, n]) => `<option value="${esc(v)}" ${v === sel ? "selected" : ""}>${esc(rot)} (${nf.format(n)})</option>`).join("");
+    const agrupar = (fn, fmt) => {
+      const m = new Map();
+      r.forEach((x) => { const k = fn(x); if (k) m.set(k, { rot: fmt(x), n: (m.get(k)?.n || 0) + 1 }); });
+      return [...m].sort((a, b) => b[1].n - a[1].n || a[1].rot.localeCompare(b[1].rot)).map(([k, v]) => [k, v.rot, v.n]);
+    };
+    const cidades = agrupar((x) => sem(x.it.cidade || ""), (x) => titulo(x.it.cidade || ""));
+    const sits = agrupar((x) => x.chaveSit, (x) => x.sit);
+    const reps = agrupar((x) => sem(x.it.representante || ""), (x) => titulo(x.it.representante || ""));
+    const kpi = (k, rot, n, sub) => `<button type="button" class="kpi" data-imp-kpi="${k}"><span class="rot">${rot}</span><b>${nf.format(n)}</b><span class="sub">${sub}</span></button>`;
+    return `
+      <div class="kpis">
+        ${kpi("todas", "Construtoras na lista", r.length, `${nf.format(conta((x) => x.obras.length))} com obra ativa`)}
+        ${kpi("alta", "Prioridade alta", conta((x) => x.prio === "alta"), "obra nova em andamento")}
+        ${kpi("media", "Prioridade média", conta((x) => x.prio === "media"), "obra em andamento, sem obra nova")}
+        ${kpi("inativas", "Inativas com obra nova", conta((x) => inat(x) && x.prio === "alta"), "clientes parados com obra começando")}
+      </div>
+      <section class="painel" aria-label="Filtros">
+        <div class="linha">
+          <div class="campo largo"><label for="imp-busca">Buscar</label><input id="imp-busca" type="search" value="${esc(f.busca)}" placeholder="Nome, CNPJ, cidade, código…" autocomplete="off"></div>
+          <div class="campo"><label for="imp-prio">Prioridade</label><select id="imp-prio"><option value="">Todas</option>${Object.entries(IMP_PRIO)
+            .map(([k, v]) => `<option value="${k}" ${f.prio === k ? "selected" : ""}>${v} (${nf.format(conta((x) => x.prio === k))})</option>`).join("")}</select></div>
+          <div class="campo"><label for="imp-cidade">Cidade</label><select id="imp-cidade"><option value="">Todas</option>${opt(cidades, f.cidade)}</select></div>
+          ${sits.length ? `<div class="campo"><label for="imp-sit">Situação na lista</label><select id="imp-sit"><option value="">Todas</option>${opt(sits, f.situacao)}</select></div>` : ""}
+          ${reps.length ? `<div class="campo"><label for="imp-rep">Representante</label><select id="imp-rep"><option value="">Todos</option>${opt(reps, f.rep)}</select></div>` : ""}
+        </div>
+        <label class="toggle"><input type="checkbox" id="imp-sonova" ${f.soNova ? "checked" : ""}> Só com obra nova (cadastro nos últimos 6 meses)</label>
+      </section>
+      <div class="resumo">
+        <span><strong id="qtd">0</strong> <span id="qtd-rot">construtoras</span> <small class="hoje-rot">${rotAtualizacao()}</small></span>
+        <button type="button" class="btn" id="imp-baixar">Baixar resultado (CSV)</button>
+      </div>
+      <div class="lista" id="grade"></div>
+      <button class="btn mais" id="mais" type="button" hidden>Mostrar mais</button>`;
+  }
+  function aplicarImp() {
+    const f = IMP.f, q = sem(f.busca.trim());
+    IMP.filtrada = IMP.res.filter((x) => (!q || x.busca.includes(q)) && (!f.prio || x.prio === f.prio) && (!f.cidade || sem(x.it.cidade || "") === f.cidade) &&
+      (!f.situacao || x.chaveSit === f.situacao) && (!f.rep || sem(x.it.representante || "") === f.rep) && (!f.soNova || x.novas > 0))
+      .sort((a, b) => IMP_ORDEM[a.prio] - IMP_ORDEM[b.prio] || b.pontos - a.pontos || b.radar - a.radar || b.obras.length - a.obras.length || a.nome.localeCompare(b.nome));
+    $("qtd").textContent = nf.format(IMP.filtrada.length);
+    $("qtd-rot").textContent = IMP.filtrada.length === 1 ? "construtora" : "construtoras";
+    IMP.mostradas = 0;
+    $("grade").innerHTML = IMP.filtrada.length
+      ? `<div class="cab-imp" aria-hidden="true"><span>Prioridade</span><span>Construtora</span><span>Na lista</span><span>Obras ativas</span><span>Cadastro mais recente</span></div>`
+      : `<p class="vazio">Nenhuma construtora com esses filtros.</p>`;
+    desenharMaisImp();
+  }
+  function desenharMaisImp() {
+    const lote = IMP.filtrada.slice(IMP.mostradas, IMP.mostradas + LOTE_LISTA);
+    $("grade").insertAdjacentHTML("beforeend", lote.map(linhaImp).join(""));
+    IMP.mostradas += lote.length;
+    const falta = IMP.filtrada.length - IMP.mostradas;
+    $("mais").hidden = falta <= 0;
+    $("mais").textContent = `Mostrar mais ${nf.format(Math.min(LOTE_LISTA, falta))} de ${nf.format(falta)}`;
+  }
+  function linhaImp(x) {
+    const it = x.it, r = x.recente;
+    const obras = x.obras.length
+      ? `<span><b class="num">${nf.format(x.novas)}</b> nova${x.novas === 1 ? "" : "s"} · <b class="num">${nf.format(x.andamento)}</b> em andamento</span><small>${nf.format(x.obras.length)} ativa${x.obras.length === 1 ? "" : "s"} no total${x.viaRaiz ? " · pela matriz/filial" : ""}</small>`
+      : `<span class="fraco">nenhuma</span>`;
+    return `<div class="linha-imp" data-imp="${it.linha}" tabindex="0" role="button" aria-expanded="false" aria-label="Ver as obras de ${esc(x.nome)}">
+      <div class="c-prio"><span class="prio prio-${x.prio}">${IMP_PRIO[x.prio]}</span>${x.pontos ? `<small>${nf.format(x.pontos)} pts</small>` : ""}</div>
+      <div class="c-nome"><span class="t">${esc(x.nome)}</span><span class="s mono">${fmtCnpj(it.cnpj)}${it.cidade ? " · " + esc(titulo(it.cidade)) : ""}</span></div>
+      <div class="c-lista">${x.sit ? `<span><span class="rot-imp">Na lista: </span>${esc(x.sit)}</span>` : `<span class="fraco">—</span>`}${it.ultimo_fat ? `<small>últ. faturamento ${dataBR(it.ultimo_fat)}</small>` : ""}</div>
+      <div class="c-obras">${obras}</div>
+      <div class="c-rec">${r ? `<span><span class="rot-imp">Obra mais recente cadastrada em </span>${dataBR(r.data_registro)}</span><small>${esc(titulo(r.nome || ""))} · ${esc(titulo(r.municipio || ""))}</small>` : `<span class="fraco">—</span>`}</div>
+    </div>`;
+  }
+  function obraImp(y) {
+    if (y.o) return linhaMini(y.o);
+    return `<div class="obra-fora">
+      <span class="topo-mini"><span class="mun">${esc(titulo(y.municipio || ""))}</span><span class="tipo-mini">${ico(ICONE[y.destinacao] || "predio")}${esc(TIPO_CURTO[y.destinacao] || y.destinacao || "—")}</span><b>${y.area_principal ? nf.format(Math.round(y.area_principal)) + " m²" : "–"}</b></span>
+      <span class="t">${esc(titulo(y.nome || ""))}</span>
+      <span class="rodape-mini"><span>${y.no_radar ? esc(y.fase) : "fora do radar"}</span><span class="fraco">· cadastro ${dataBR(y.data_registro)}</span></span></div>`;
+  }
+  function detalheImp(x) {
+    const it = x.it;
+    const tel = it.telefone ? String(it.telefone).replace(/\D/g, "").replace(/^0+/, "") : "";
+    const info = [["Contato", esc(it.contato)], ["Telefone", it.telefone ? (tel.length >= 10 ? `<a href="tel:+55${tel}">${esc(it.telefone)}</a>` : esc(it.telefone)) : ""],
+      ["Representante", esc(titulo(it.representante || ""))], ["Código", esc(it.codigo)], ["CEP", esc(it.cep)],
+      ...Object.entries(it.extras || {}).map(([k, v]) => [esc(k), esc(v)])].filter(([, v]) => v);
+    return `<div class="det-imp" data-det-imp="${it.linha}">
+      <p class="motivo-imp"><span class="prio prio-${x.prio}">${IMP_PRIO[x.prio]}</span> ${esc(x.motivo)}${x.viaRaiz ? ". As obras são de outro CNPJ da mesma empresa (matriz ou filial)" : ""}.</p>
+      ${info.length ? `<dl class="info-imp">${info.map(([k, v]) => `<div><dt>${k}</dt><dd>${v}</dd></div>`).join("")}</dl>` : ""}
+      <div class="acoes-imp">${linkCnpja(it.cnpj)}</div>
+      ${x.obras.length ? `<div class="obras-imp">${x.obras.slice(0, 12).map(obraImp).join("")}</div>${x.obras.length > 12
+        ? `<button type="button" class="btn" data-imp-todas="${it.linha}">Mostrar as outras ${nf.format(x.obras.length - 12)} obras</button>` : ""}` : ""}
+    </div>`;
+  }
+  function alternarDetalheImp(el) {
+    const aberto = el.getAttribute("aria-expanded") === "true";
+    const prox = el.nextElementSibling;
+    if (prox && prox.classList.contains("det-imp")) prox.remove();
+    el.setAttribute("aria-expanded", String(!aberto));
+    el.classList.toggle("aberta", !aberto);
+    if (aberto) return;
+    const x = IMP.filtrada.find((y) => String(y.it.linha) === el.dataset.imp);
+    if (x) el.insertAdjacentHTML("afterend", detalheImp(x));
+  }
+  async function escolherArquivo(arq) {
+    if (!arq) return;
+    try {
+      if (!/\.xlsx$/i.test(arq.name)) throw new Error("Envie a planilha no formato .xlsx (no Excel: Arquivo → Salvar como → Pasta de Trabalho do Excel).");
+      const lido = lerConstrutoras(await lerPlanilha(await arq.arrayBuffer()));
+      IMP.previa = { nome: arq.name, ...lido };
+      if (!lido.itens.length) IMP.previa.erro = "Nenhuma linha da planilha tem um CNPJ válido.";
+    } catch (e) {
+      IMP.previa = { nome: arq.name, erro: e.message || String(e) };
+    }
+    $("imp-previa").innerHTML = previaImp();
+    $("imp-previa").scrollIntoView({ block: "nearest" });
+  }
+  async function salvarImportacao() {
+    const p = IMP.previa;
+    if (!p || !p.itens || !p.itens.length) return;
+    const b = $("imp-salvar"); b.disabled = true; b.textContent = "Salvando…";
+    const { data, error } = await E.sb.from("importacoes").insert({ nome: p.nome, linhas: p.itens.length }).select("id").single();
+    if (error) { b.disabled = false; b.textContent = "Salvar e cruzar com as obras"; return falha(error, "Não foi possível salvar a importação"); }
+    for (const bloco of emBlocosImp(p.itens, 500)) {
+      const { error: e2 } = await E.sb.from("importacao_itens").insert(bloco.map((x) => ({ importacao_id: data.id, ...x })));
+      if (e2) {
+        await E.sb.from("importacoes").delete().eq("id", data.id);
+        b.disabled = false; b.textContent = "Salvar e cruzar com as obras";
+        return falha(e2, "Não foi possível salvar a planilha");
+      }
+    }
+    IMP.previa = null;
+    await carregarImportacoes();
+    toast("Importação salva");
+    await abrirImportacao(data.id);
+  }
+  async function excluirImportacao() {
+    const atual = (IMP.lista || []).find((x) => x.id === IMP.atual);
+    if (!atual || !confirm(`Excluir a importação “${atual.nome}”? A planilha guardada será apagada.`)) return;
+    const { error } = await E.sb.from("importacoes").delete().eq("id", atual.id);
+    if (error) return falha(error, "Não foi possível excluir");
+    IMP.atual = null; IMP.res = [];
+    await carregarImportacoes();
+    toast("Importação excluída");
+    if (IMP.lista.length) return abrirImportacao(IMP.lista[0].id);
+    desenharImportacao();
+  }
+  function baixarResultadoImp() {
+    const cab = ["Prioridade", "Pontos", "Construtora", "CNPJ", "Cidade", "Situação na lista", "Último faturamento", "Representante", "Telefone", "Contato",
+      "Código", "Obras novas (6 meses)", "Em andamento", "Ativas no total", "Cadastro mais recente", "Obra mais recente", "Motivo"];
+    const cel = (v) => { let s = String(v ?? ""); if (/^[=+\-@]/.test(s)) s = "'" + s; return /[;"\r\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s; };
+    const linhas = IMP.filtrada.map((x) => [IMP_PRIO[x.prio], nf.format(x.pontos), x.nome, fmtCnpj(x.it.cnpj), titulo(x.it.cidade || ""), x.sit,
+      x.it.ultimo_fat ? dataBR(x.it.ultimo_fat) : "", x.it.representante, x.it.telefone, x.it.contato, x.it.codigo, x.novas, x.andamento, x.obras.length,
+      x.recente ? dataBR(x.recente.data_registro) : "", x.recente ? titulo(x.recente.nome || "") + " · " + titulo(x.recente.municipio || "") : "", x.motivo]);
+    const csv = "\ufeff" + [cab, ...linhas].map((l) => l.map(cel).join(";")).join("\r\n");
+    const atual = (IMP.lista || []).find((x) => x.id === IMP.atual);
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(new Blob([csv], { type: "text/csv;charset=utf-8" }));
+    a.download = `${(atual ? atual.nome : "importacao").replace(/\.xlsx$/i, "")} - prioridades.csv`;
+    document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(a.href), 10000);
+  }
+  // cliques e mudanças da área de importação; devolve true quando tratou o evento
+  function cliqueImportacao(t) {
+    if (t.closest("#imp-enviar")) { $("imp-arquivo").value = ""; $("imp-arquivo").click(); return true; }
+    if (t.closest("#imp-salvar")) { salvarImportacao(); return true; }
+    if (t.closest("#imp-cancelar")) { IMP.previa = null; $("imp-previa").innerHTML = ""; if (IMP.atual == null) desenharImportacao(); return true; }
+    if (t.closest("#imp-excluir")) { excluirImportacao(); return true; }
+    if (t.closest("#imp-baixar")) { baixarResultadoImp(); return true; }
+    if (t.id === "mais") { desenharMaisImp(); return true; }
+    const k = t.closest("[data-imp-kpi]");
+    if (k) {
+      const f = (IMP.f = impFiltros()), v = k.dataset.impKpi;
+      if (v === "alta" || v === "media") f.prio = v;
+      if (v === "inativas") { f.prio = "alta"; f.situacao = (IMP.res.find((x) => /^inativ/.test(x.chaveSit)) || {}).chaveSit || ""; }
+      desenharImportacao(); return true;
+    }
+    const ao = t.closest("[data-abrir-obra]"); if (ao) { abrirDetalhe(ao.dataset.abrirObra); return true; }
+    const todas = t.closest("[data-imp-todas]");
+    if (todas) {
+      const x = IMP.filtrada.find((y) => String(y.it.linha) === todas.dataset.impTodas);
+      if (x) todas.previousElementSibling.insertAdjacentHTML("beforeend", x.obras.slice(12).map(obraImp).join(""));
+      todas.remove(); return true;
+    }
+    if (t.closest(".det-imp")) return true;
+    const lin = t.closest(".linha-imp"); if (lin) { alternarDetalheImp(lin); return true; }
+    return false;
+  }
+  function mudouImportacao(t) {
+    if (t.id === "imp-arquivo") return escolherArquivo(t.files && t.files[0]);
+    if (t.id === "imp-sel") return abrirImportacao(Number(t.value));
+    const mapa = { "imp-prio": "prio", "imp-cidade": "cidade", "imp-sit": "situacao", "imp-rep": "rep" };
+    if (mapa[t.id]) { IMP.f[mapa[t.id]] = t.value; return aplicarImp(); }
+    if (t.id === "imp-sonova") { IMP.f.soNova = t.checked; return aplicarImp(); }
+  }
+
   // ------------------------------------------------------------ eventos da área principal
   const conteudo = $("conteudo");
   let tBusca;
   conteudo.addEventListener("input", (ev) => {
+    if (ev.target.id === "imp-busca") { IMP.f.busca = ev.target.value; clearTimeout(tBusca); tBusca = setTimeout(aplicarImp, 180); return; }
     if (ev.target.id === "f-busca") { E.filtros[E.vista].busca = ev.target.value; clearTimeout(tBusca); tBusca = setTimeout(E.vista === "construtoras" ? aplicarConstrutoras : aplicar, 180); }
   });
   conteudo.addEventListener("change", (ev) => {
     const t = ev.target, f = E.filtros[E.vista];
     const mapa = { "f-mun": "mun", "f-dest": "dest", "f-enc": "enc", "f-ordem": "ordem", "f-papel": "papel", "f-area": "area" };
     if (E.vista === "insights") return mudouInsights(t);
+    if (E.vista === "importacao") return mudouImportacao(t);
     if (t.id === "f-salvas") { f.salvas = t.checked; return E.vista === "construtoras" ? aplicarConstrutoras() : aplicar(); }
     if (mapa[t.id] && E.vista === "construtoras") { f[mapa[t.id]] = t.value; return aplicarConstrutoras(); }
     if (mapa[t.id]) { f[mapa[t.id]] = t.value; return aplicar(); }
@@ -1713,6 +2109,7 @@
     const t = ev.target;
     if (t.closest("[data-tirar-especial]")) { E.filtros[E.vista].especial = ""; return aplicar(); }
     if (E.vista === "insights" && cliqueInsights(t)) return;
+    if (E.vista === "importacao" && cliqueImportacao(t)) return;
     const chipJ = t.closest("[data-filtro-janela]"); if (chipJ) { E.filtros[E.vista].janela = chipJ.dataset.filtroJanela; return aplicar(); }
     const chipS = t.closest("[data-filtro-status]"); if (chipS) { E.filtros[E.vista].status = chipS.dataset.filtroStatus; return aplicar(); }
     const det = t.closest("[data-detalhe]"); if (det) return abrirDetalhe(det.dataset.detalhe);
@@ -1741,6 +2138,7 @@
   conteudo.addEventListener("keydown", (ev) => {
     if ((ev.key === "Enter" || ev.key === " ") && ev.target.classList && (ev.target.classList.contains("linha-obra") || ev.target.classList.contains("card-q"))) { ev.preventDefault(); abrirDetalhe(ev.target.dataset.cno); }
     if ((ev.key === "Enter" || ev.key === " ") && ev.target.classList && ev.target.classList.contains("linha-emp")) { ev.preventDefault(); abrirEmpresa(ev.target.dataset.basico); }
+    if ((ev.key === "Enter" || ev.key === " ") && ev.target.classList && ev.target.classList.contains("linha-imp")) { ev.preventDefault(); alternarDetalheImp(ev.target); }
   });
   // encaminhar e tirar também pelo painel de detalhes
   $("detalhe").addEventListener("change", async (ev) => {

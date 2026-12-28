@@ -526,10 +526,67 @@ body.com-painel .principal::after { display: none; }
 .obra-mini .t { font-weight: 600; overflow-wrap: anywhere; }
 .rodape-mini { display: flex; flex-wrap: wrap; gap: 4px 6px; align-items: center; font-size: 13px; }
 
+/* ---------- importação de construtoras ---------- */
+.imp-barra .linha { align-items: flex-end; }
+.imp-acoes { display: flex; flex-wrap: wrap; gap: 10px; }
+.dica-imp { margin: 0; font-size: 13.5px; color: var(--muted); max-width: 100ch; }
+.previa { display: grid; gap: 10px; border-top: 4px solid var(--navy); }
+.previa h3 { margin: 0; font-size: 18px; }
+.previa p { margin: 0; }
+.colunas-imp { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; font-size: 14px; }
+.colunas-imp .fraco { flex-basis: 100%; font-size: 13px; color: var(--muted); }
+.acoes-previa { display: flex; flex-wrap: wrap; gap: 10px; }
+.prio { display: inline-flex; align-items: center; gap: 6px; justify-self: start; font-size: 12.5px; font-weight: 700; padding: 4px 10px; border-radius: 999px; white-space: nowrap; }
+.prio::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: currentColor; }
+.prio-alta { background: #ffe6e4; color: #b3241e; }
+.prio-media { background: #e6e9f3; color: var(--navy); }
+.prio-baixa { background: #efece3; color: #5f6475; }
+.prio-sem { background: transparent; color: #7b7f8c; box-shadow: inset 0 0 0 1px var(--line-forte); }
+/* lista: prioridade | construtora | na lista | obras | cadastro mais recente */
+.cab-imp, .linha-imp { display: grid; align-items: center; gap: 14px; padding: 10px 16px;
+  grid-template-columns: 118px minmax(220px, 2.2fr) minmax(130px, 1fr) minmax(170px, 1.3fr) minmax(170px, 1.4fr); }
+.cab-imp { background: var(--surface-2); font-size: 12px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.08em; color: #5b6177; min-height: 46px; }
+#imp-previa:empty { display: none; }
+#imp-corpo { display: grid; gap: 22px; min-width: 0; }
+.linha-imp { border-top: 1px solid var(--line); min-height: 68px; cursor: pointer; }
+.linha-imp:hover { background: var(--surface-2); }
+.linha-imp:focus-visible { outline: 2px solid var(--marca-texto); outline-offset: -2px; }
+.linha-imp.aberta { background: var(--selecao); box-shadow: inset 3px 0 0 var(--vermelho); }
+.linha-imp > div { min-width: 0; display: grid; gap: 3px; }
+.linha-imp small { font-size: 12.5px; color: var(--muted); }
+.c-prio small { padding-left: 4px; }
+.c-obras b.num { font-size: 16px; }
+.rot-imp { display: none; color: var(--muted); }
+.c-rec small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.det-imp { display: grid; gap: 12px; padding: 14px 16px 18px; background: var(--selecao); border-top: 1px dashed var(--line-forte); }
+.motivo-imp { margin: 0; display: flex; flex-wrap: wrap; gap: 6px 10px; align-items: center; font-weight: 600; }
+.info-imp { margin: 0; display: grid; gap: 8px 18px; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); }
+.info-imp div { display: grid; gap: 2px; min-width: 0; }
+.info-imp dt { font-size: 12px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.08em; color: #5b6177; }
+.info-imp dd { margin: 0; overflow-wrap: anywhere; }
+.acoes-imp:empty { display: none; }
+.det-imp > .btn { justify-self: start; }
+.obras-imp { display: grid; gap: 8px; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); }
+.obra-fora { display: grid; gap: 4px; padding: 12px 14px; border: 1px dashed var(--line-forte); border-radius: 14px; background: rgb(255 255 255 / 0.6); }
+.obra-fora .t { font-weight: 600; overflow-wrap: anywhere; }
+@container (max-width: 900px) {
+  .cab-imp { display: none; }
+  .linha-imp { grid-template-columns: minmax(0, 1fr) auto; grid-template-areas: "nome prio" "lista obras" "rec rec"; gap: 8px 14px; padding: 12px 16px; }
+  .c-prio { grid-area: prio; display: flex !important; align-items: center; gap: 8px; justify-content: flex-end; } .linha-imp .c-nome { grid-area: nome; } .c-lista { grid-area: lista; }
+  .c-obras { grid-area: obras; text-align: right; } .c-rec { grid-area: rec; }
+  .rot-imp { display: inline; }
+}
+@container (max-width: 520px) {
+  .linha-imp { grid-template-areas: "nome prio" "lista lista" "obras obras" "rec rec"; }
+  .c-obras { text-align: left; }
+}
+
 /* ---------- insights ---------- */
 .insights { display: grid; gap: 18px; transition: opacity 150ms; }
 .insights.recarregando { opacity: 0.55; }
 .kpis { display: grid; gap: 12px; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); }
+@media (max-width: 1099px) { .kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@media (max-width: 420px) { .kpis .kpi { padding: 16px; } .kpis .kpi b { font-size: 30px; } }
 .kpi { all: unset; cursor: pointer; display: grid; gap: 4px; padding: 20px 22px; background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); box-shadow: var(--sombra); }
 .kpi:hover { background: var(--surface-2); }
 .kpi:focus-visible { outline: 2px solid var(--marca-texto); outline-offset: 2px; }
