@@ -339,6 +339,7 @@
       `<a href="#${id}" ${E.vista === id ? 'aria-current="page"' : ""}>${ico(ICO_MENU[id])}<span>${esc(rot)}</span>${n == null ? "" : `<span class="cont">${nf.format(n)}</span>`}</a>`).join("");
     const [tit, sub] = TITULOS[E.vista] ? TITULOS[E.vista](ehAdmin()) : ["", ""];
     $("titulo-pagina").textContent = tit; $("sub-pagina").textContent = sub;
+    estadoMenu();
     document.title = tit ? `${tit} · radar de obras` : "radar de obras";
   }
   // título e subtítulo de cada página (os da lista são os do guia da marca)
@@ -350,25 +351,46 @@
     insights: () => ["Insights", "Demanda prevista por marca, mercado e mapa das obras."],
     equipe: () => ["Equipe", "Andamento das representantes e acesso ao sistema."],
   };
-  // gaveta do menu (tablet em pé e celular)
+  // Menu: na tela larga alterna entre aberto e trilho (só ícones), e a escolha fica guardada;
+  // no tablet fica em trilho e, aberto, passa por cima do conteúdo; no celular vira gaveta, aberta pelo ☰.
+  const LARGA_MENU = window.matchMedia("(min-width: 1100px)");
+  const MEDIA_MENU = window.matchMedia("(min-width: 768px)");
+  function estadoMenu() {
+    const app = $("tela-app"), larga = LARGA_MENU.matches, media = !larga && MEDIA_MENU.matches;
+    const trilho = larga ? app.classList.contains("menu-recolhido") : media && !app.classList.contains("menu-aberto");
+    app.classList.toggle("trilho", trilho);
+    const rot = trilho ? "Expandir menu" : larga || media ? "Recolher menu" : "Fechar menu";
+    const b = $("btn-recolher");
+    b.querySelector("span").textContent = rot;
+    b.setAttribute("aria-label", rot);
+    b.setAttribute("aria-expanded", String(!trilho));
+    if (trilho) b.title = rot; else b.removeAttribute("title");
+    $("abas").querySelectorAll("a").forEach((a) => {
+      const n = a.querySelector(".cont");
+      if (trilho) a.title = a.querySelector("span").textContent + (n ? ` (${n.textContent})` : ""); else a.removeAttribute("title");
+    });
+  }
   function abrirMenu(abrir) {
     $("tela-app").classList.toggle("menu-aberto", abrir);
     $("veu").hidden = !abrir;
     $("btn-menu").setAttribute("aria-expanded", String(abrir));
+    estadoMenu();
     if (abrir) { const a = $("abas").querySelector('[aria-current="page"]') || $("abas").querySelector("a"); if (a) a.focus(); }
   }
-  const LARGA_MENU = window.matchMedia("(min-width: 1100px)");
   function recolherMenu(recolher) {
     $("tela-app").classList.toggle("menu-recolhido", recolher);
-    $("btn-menu").setAttribute("aria-expanded", String(!recolher));
     try { localStorage.setItem("radar-menu", recolher ? "recolhido" : "aberto"); } catch (e) { /* sem armazenamento */ }
+    estadoMenu();
   }
   try { if (localStorage.getItem("radar-menu") === "recolhido") $("tela-app").classList.add("menu-recolhido"); } catch (e) { /* sem armazenamento */ }
-  $("btn-menu").addEventListener("click", () => {
-    if (LARGA_MENU.matches) return recolherMenu(false);   // tela larga: o botão ☰ só aparece com o menu recolhido
-    abrirMenu(!$("tela-app").classList.contains("menu-aberto"));
+  [LARGA_MENU, MEDIA_MENU].forEach((m) => m.addEventListener("change", () => abrirMenu(false)));
+  estadoMenu();
+  $("btn-menu").addEventListener("click", () => abrirMenu(!$("tela-app").classList.contains("menu-aberto")));
+  $("btn-recolher").addEventListener("click", () => {
+    const app = $("tela-app");
+    if (LARGA_MENU.matches) return recolherMenu(!app.classList.contains("menu-recolhido"));
+    abrirMenu(MEDIA_MENU.matches && !app.classList.contains("menu-aberto"));
   });
-  $("btn-recolher").addEventListener("click", () => (LARGA_MENU.matches ? recolherMenu(true) : abrirMenu(false)));
   $("veu").addEventListener("click", () => abrirMenu(false));
   $("abas").addEventListener("click", (ev) => { if (ev.target.closest("a")) abrirMenu(false); });
   // menu da conta (avatar)

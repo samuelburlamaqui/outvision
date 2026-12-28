@@ -61,6 +61,7 @@
   --sombra-item: 0 4px 14px rgb(28 34 56 / 0.08);
   --anel: 0 0 0 3px rgb(245 51 44 / 0.28);
   --menu-w: 248px;
+  --trilho-w: 100px;        /* menu recolhido: só os ícones */
   color-scheme: light;
 }
 
@@ -171,7 +172,7 @@ textarea { min-height: 110px; resize: vertical; }
 .menu-logo { display: flex; align-items: center; gap: 10px; text-decoration: none; }
 .m-icone { width: 62px; height: auto; margin: -7px -9px -15px; }   /* disco de 44 px */
 .m-nome { height: 36px; width: auto; }
-.menu-itens { display: grid; gap: 4px; }
+.menu-itens { display: grid; gap: 4px; padding-bottom: 18px; border-bottom: 1px solid var(--line); }
 .menu-itens a { display: flex; align-items: center; gap: 10px; padding: 12px 14px; min-height: 48px; border-radius: 14px; font-size: 15px; font-weight: 500;
   color: #4f5570; text-decoration: none; white-space: nowrap; }
 .menu-itens a > span:not(.cont) { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
@@ -181,22 +182,27 @@ textarea { min-height: 110px; resize: vertical; }
 .menu-itens a[aria-current="page"] { background: #fff; color: var(--navy); font-weight: 700; box-shadow: var(--sombra-item); }
 .menu-itens a[aria-current="page"]::after { content: ""; width: 8px; height: 8px; border-radius: 50%; background: var(--vermelho); flex: none; }
 .menu-itens a[aria-current="page"]:not(:has(.cont))::after { margin-left: auto; }
-.recolher { margin-top: auto; display: flex; align-items: center; gap: 10px; padding: 12px 14px; min-height: 48px; border: 0; border-radius: 14px;
-  background: transparent; color: var(--muted); font-weight: 700; font-size: 14px; cursor: pointer; white-space: nowrap; }
-.recolher:hover { background: rgb(255 255 255 / 0.75); color: var(--navy); }
-.recolher .ico { width: 20px; height: 20px; }
-/* menu recolhido (tela larga): some para o lado e volta pelo botão ☰ do cabeçalho */
-@media (min-width: 1100px) {
-  .app { transition: grid-template-columns 220ms ease; }
-  .app.menu-recolhido { grid-template-columns: 0 minmax(0, 1fr); }
-  .app.menu-recolhido .menu { visibility: hidden; overflow: hidden; padding-inline: 0; border-right-width: 0; }
-  .app.menu-recolhido .btn-menu { display: grid; place-items: center; width: 48px; height: 48px; border-radius: 14px; border: 1px solid var(--line);
-    background: #fff; color: var(--navy); cursor: pointer; box-shadow: var(--sombra-item); flex: none; }
-  .app.menu-recolhido .btn-menu .ico { width: 22px; height: 22px; }
-  .app.menu-recolhido .marca-mini { display: flex; align-items: center; gap: 8px; text-decoration: none; flex: none; align-self: center; }
-  .app.menu-recolhido .marca-mini .m-icone { width: 45px; margin: -5px -6px -11px; }
-  .app.menu-recolhido .marca-mini .m-nome { height: 28px; }
-}
+.recolher { align-self: flex-start; margin: -8px 0 0 8px; display: inline-flex; align-items: center; gap: 8px; padding: 8px 14px; min-height: 40px;
+  border: 1px solid var(--line-forte); border-radius: 999px; background: transparent; color: var(--muted); font: inherit; font-weight: 600; font-size: 13px;
+  cursor: pointer; white-space: nowrap; }
+.recolher:hover { background: #fff; color: var(--navy); border-color: var(--navy); }
+.recolher:focus-visible { outline: 2px solid var(--marca-texto); outline-offset: 2px; }
+.recolher .ico { width: 17px; height: 17px; }
+/* trilho: menu recolhido, só com o ícone da logo e os ícones dos itens */
+.app.trilho { grid-template-columns: var(--trilho-w) minmax(0, 1fr); }
+.app.trilho .menu { padding: 26px 0; align-items: center; gap: 22px; overflow-x: hidden; }
+.app.trilho .menu-topo { justify-items: center; padding: 0; }
+.app.trilho .m-nome, .app.trilho .regiao, .app.trilho .menu-itens .cont { display: none; }
+.app.trilho .menu-itens { justify-items: center; }
+.app.trilho .menu-itens a { width: 56px; height: 52px; min-height: 52px; padding: 0; justify-content: center; position: relative; }
+.app.trilho .menu-itens a .ico { width: 22px; height: 22px; }
+.app.trilho .menu-itens a > span:not(.cont) { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.app.trilho .menu-itens a[aria-current="page"]::after { position: absolute; top: 9px; right: 9px; margin: 0; width: 7px; height: 7px; }
+.app.trilho .recolher { margin: -8px 0 0; padding: 0; width: 44px; height: 44px; justify-content: center; }
+.app.trilho .recolher span { display: none; }
+.app.trilho .recolher .ico { transform: scaleX(-1); }
+/* tela larga: o menu alterna entre aberto e trilho, empurrando o conteúdo */
+@media (min-width: 1100px) { .app { transition: grid-template-columns 220ms ease; } }
 @media (min-width: 1100px) and (prefers-reduced-motion: reduce) { .app { transition: none; } }
 .principal { position: relative; min-width: 0; padding: 32px 40px 56px; overflow-x: clip; }
 .principal::before { content: ""; position: absolute; top: 0; left: 0; width: 260px; height: 3px; background: var(--vermelho); }
@@ -220,16 +226,20 @@ textarea { min-height: 110px; resize: vertical; }
 .menu-conta button { all: unset; cursor: pointer; padding: 11px 12px; border-radius: 12px; font-weight: 700; color: var(--navy); }
 .menu-conta button:hover, .menu-conta button:focus-visible { background: var(--surface-2); }
 .veu { position: fixed; inset: 0; background: rgb(15 19 38 / 0.45); z-index: 15; }
-/* tablet em pé e celular: o menu vira gaveta, aberta pelo botão ☰ */
-@media (max-width: 1099px) {
+/* tablet (768 a 1099 px): o trilho fica sempre à mostra; aberto, o menu passa por cima do conteúdo */
+@media (min-width: 768px) and (max-width: 1099px) {
+  .app { grid-template-columns: var(--trilho-w) minmax(0, 1fr); }
+  .principal { grid-column: 2; }
+  .app.menu-aberto .menu { position: fixed; inset: 0 auto 0 0; width: 300px; height: 100dvh; background: var(--fundo-1); z-index: 16;
+    box-shadow: 0 0 40px rgb(0 0 0 / 0.25); padding-top: calc(32px + env(safe-area-inset-top, 0px)); }
+}
+/* celular: o menu vira gaveta, aberta pelo botão ☰ */
+@media (max-width: 767px) {
   .app { grid-template-columns: minmax(0, 1fr); }
   .menu { position: fixed; inset: 0 auto 0 0; width: min(300px, 86vw); height: 100dvh; background: var(--fundo-1); z-index: 16;
     transform: translateX(-105%); visibility: hidden; transition: transform 200ms ease, visibility 0s 200ms; box-shadow: 0 0 40px rgb(0 0 0 / 0.25);
     padding-top: calc(24px + env(safe-area-inset-top, 0px)); }
   .app.menu-aberto .menu { transform: none; visibility: visible; transition: transform 200ms ease; }
-  .principal { padding: calc(14px + env(safe-area-inset-top, 0px)) max(16px, env(safe-area-inset-right, 0px)) 48px max(16px, env(safe-area-inset-left, 0px)); }
-  .principal::before { width: 140px; }
-  .cabecalho { flex-wrap: wrap; align-items: center; gap: 12px; margin-bottom: 18px; }
   .btn-menu { display: grid; place-items: center; width: 48px; height: 48px; border-radius: 14px; border: 1px solid var(--line); background: #fff; color: var(--navy);
     cursor: pointer; box-shadow: var(--sombra-item); }
   .btn-menu .ico { width: 22px; height: 22px; }
@@ -238,6 +248,11 @@ textarea { min-height: 110px; resize: vertical; }
   .marca-mini .m-nome { height: 28px; }
   .conta { margin-left: auto; }
   .cab-titulo { flex-basis: 100%; order: 3; }
+}
+@media (max-width: 1099px) {
+  .principal { padding: calc(14px + env(safe-area-inset-top, 0px)) max(16px, env(safe-area-inset-right, 0px)) 48px max(16px, env(safe-area-inset-left, 0px)); }
+  .principal::before { width: 140px; }
+  .cabecalho { flex-wrap: wrap; align-items: center; gap: 12px; margin-bottom: 18px; }
   .cab-titulo h1 { font-size: 30px; }
   .cab-titulo p { font-size: 15px; }
 }
