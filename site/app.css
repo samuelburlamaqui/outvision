@@ -427,6 +427,18 @@ dialog.detalhe::backdrop { background: rgb(0 0 0 / 0.45); }
   .c-vend { justify-items: stretch; }
 }
 
+/* Todas as obras, sem a coluna "Agora": 6 colunas, cabe numa linha a partir de ~960 px */
+@container (min-width: 961px) {
+  .sem-agora .cab-lista, .sem-agora .linha-obra {
+    grid-template-columns: minmax(120px, 1.05fr) minmax(190px, 2.4fr) minmax(150px, 1.1fr) 82px minmax(150px, 1.3fr) minmax(160px, 1.35fr); }
+  .sem-agora .cab-lista { display: grid; }
+  .sem-agora .linha-obra { grid-template-areas: none; gap: 14px; padding: 10px 16px; }
+  .sem-agora .linha-obra > div { grid-area: auto; }
+}
+@container (max-width: 960px) { .sem-agora .linha-obra { grid-template-areas: "cidade obra obra area" "tipo fase fase vend"; } }
+@container (max-width: 640px) { .sem-agora .linha-obra { grid-template-areas: "cidade area" "obra obra" "tipo fase" "vend vend"; } }
+@container (max-width: 520px) { .sem-agora .linha-obra { grid-template-areas: "cidade area" "obra obra" "tipo tipo" "fase fase" "vend vend"; } }
+
 /* ---------- painel lateral de detalhes ---------- */
 :root { --topo-h: 0px; --painel-w: 480px; }
 dialog.lateral {

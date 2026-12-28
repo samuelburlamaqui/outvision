@@ -439,7 +439,7 @@
         </div>
       </div>
       ${quadro && E.vista === "todas" ? `<p class="dica-quadro">No quadro entram só as obras encaminhadas: um cartão por representante, na etapa em que ela marcou a obra. Cada representante muda a etapa no painel da obra.</p>` : ""}
-      <div class="${E.modo === "lista" ? "lista" : quadro ? "quadro" : "grade"}" id="grade"></div>
+      <div class="${E.modo === "lista" ? (E.vista === "todas" ? "lista sem-agora" : "lista") : quadro ? "quadro" : "grade"}" id="grade"></div>
       <button class="btn mais" id="mais" type="button" hidden>Mostrar mais</button>`;
     aplicar();
   }
@@ -464,6 +464,9 @@
       chips = [["", "Todas", "todas", base.length], ...STATUS.map(([k, r]) => [k, r, "", base.filter((o) => st(o) === k).length])];
       passa = (o) => !f.status || st(o) === f.status;
       $("chips").innerHTML = chips.map(([v, rot, cls, n]) => `<button type="button" class="chip ${cls}" data-filtro-status="${v}" aria-pressed="${f.status === v}" ${v ? `style="--c:var(--st-${v})"` : ""}><span class="dot"></span>${esc(rot)} <b>${nf.format(n)}</b></button>`).join("");
+    } else if (E.vista === "todas") {
+      // botões por marca (Apresentação, Vibra, Mohawk…) tirados por enquanto; o código abaixo fica para quando voltarem
+      $("chips").innerHTML = ""; return () => true;
     } else {
       chips = [["", "Todas", "todas", base.length], ...JANELAS.map((j) => [j.nome, j.curto, "", base.filter((o) => o.janelas.includes(j)).length, j.cor]),
         ["passou", "Passou do prazo", "prazo", base.filter((o) => o.passou).length]];
@@ -589,7 +592,7 @@
     return {
       cidade: `<div class="cidade">${ico("pin")}<div class="lugar"><span class="mun">${esc(o.tMun || titulo(o.municipio))}</span>${o.bairro ? `<span class="bairro">${esc(o.tBairro)}</span>` : ""}</div>
         <div class="area"><b>${o.area ? nf.format(Math.round(o.area)) : "–"}</b><small>m²</small></div></div>`,
-      tipos: `<div class="tipos"><span class="tipo">${ico(ICONE[o.destinacao] || "predio")}${esc(o.destinacao || "Tipo não informado")}</span>${o.categoria && o.categoria !== "Obra Nova" ? `<span class="cat">${esc(o.categoria)}</span>` : ""}${alertas.join("")}</div>`,
+      tipos: `<div class="tipos"><span class="tipo">${ico(ICONE[o.destinacao] || "predio")}${esc(o.destinacao || "Tipo não informado")}</span>${o.categoria ? `<span class="cat">${esc(o.categoria)}</span>` : ""}${alertas.join("")}</div>`,
       resp: `<div class="resp">${o.responsavel && o.responsavel !== o.nome ? `<span class="nome">${esc(o.tResp)}</span>` : ""}${o.cnpj ? `<span class="cnpj"><span class="mono">${esc(o.cnpjF)}</span><button type="button" class="copiar" data-copiar="${esc(o.cnpjF)}">Copiar CNPJ</button>${linkCnpja(o.cnpj)}</span>` : ""}<span>${esc(QUALIF[o.qualificacao] || "")}</span></div>`,
       local: `<div class="local"><span class="end">${esc(o.tEnd)}${o.cep ? " · CEP " + esc(o.cep) : ""}</span><a class="mapa" href="${esc(linkMapa(o))}" target="_blank" rel="noopener">${ico("mapa")}Abrir no mapa</a></div>`,
     };
@@ -648,7 +651,7 @@
       ? `<button type="button" data-ordenar="${ordem}" aria-sort="${f.ordem === ordem ? "descending" : "none"}">${rot}${f.ordem === ordem ? " ▾" : ""}</button>`
       : `<span>${rot}</span>`;
     return `<div class="cab-lista" aria-hidden="true">
-      ${col("Cidade", "cidade")}${col("Obra", "")}${col("Tipo", "")}${col("Área", "area")}${col("Fase", "prioridade")}${col("Agora", "")}
+      ${col("Cidade", "cidade")}${col("Obra", "")}${col("Tipo", "")}${col("Área", "area")}${col("Fase", "prioridade")}${E.vista === "todas" ? "" : col("Agora", "")}
       ${E.vista === "todas" ? col("Vendedor", "") : col("Andamento", "proxima")}</div>`;
   }
   function linha(o) {
@@ -682,7 +685,7 @@
       <div class="c-tipo"><span class="tipo">${ico(ICONE[o.destinacao] || "predio")}${esc(TIPO_CURTO[o.destinacao] || o.destinacao || "—")}</span>${o.categoria && o.categoria !== "Obra Nova" ? `<span class="fraco">${esc(o.categoria)}</span>` : ""}</div>
       <div class="c-area"><b>${o.area ? nf.format(Math.round(o.area)) : "–"}</b><small>m²</small></div>
       <div class="c-fase"><span><b>${esc(o.fase)}</b>${o.pct == null ? "" : ` <span class="fraco">${nf.format(Math.round(o.pct))}%</span>`}</span>${barra}</div>
-      <div class="c-agora">${agora}</div>
+      ${E.vista === "todas" ? "" : `<div class="c-agora">${agora}</div>`}
       <div class="c-vend">${vend}</div>
     </div>`;
   }
