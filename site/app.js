@@ -190,7 +190,7 @@
     }
     E.obras = new Map(obras.map((o) => [o.cno, calcular(o)]));
     await carregarEmpresas();
-    // "News" = obra que entrou na base nos últimos NEWS_DIAS dias, contando só as atualizações
+    // "Obra Nova" (etiqueta) = obra que entrou na base nos últimos NEWS_DIAS dias, contando só as atualizações
     // feitas depois de NEWS_DESDE (as obras que já estavam na base não recebem a etiqueta)
     const limite = Math.max(NEWS_DESDE, Date.now() - NEWS_DIAS * 86400000);
     obras.forEach((o) => { const t = new Date(o.primeira_vez_em).getTime(); o.nova = t > limite; });
@@ -342,7 +342,7 @@
   }
   // título e subtítulo de cada página (os da lista são os do guia da marca)
   const TITULOS = {
-    todas: () => ["Obras no radar", "Obras encontradas pelo CNO, prontas para prospectar."],
+    todas: () => ["Obras no radar", "Obras prontas para prospectar."],
     minhas: () => ["Minhas obras", "Obras encaminhadas para você, com a etapa e a próxima ação."],
     construtoras: () => ["Construtoras", "Empresas responsáveis pelas obras, com as que estão na janela agora."],
     insights: () => ["Insights", "Demanda prevista por marca, mercado e mapa das obras."],
@@ -355,7 +355,18 @@
     $("btn-menu").setAttribute("aria-expanded", String(abrir));
     if (abrir) { const a = $("abas").querySelector('[aria-current="page"]') || $("abas").querySelector("a"); if (a) a.focus(); }
   }
-  $("btn-menu").addEventListener("click", () => abrirMenu(!$("tela-app").classList.contains("menu-aberto")));
+  const LARGA_MENU = window.matchMedia("(min-width: 1100px)");
+  function recolherMenu(recolher) {
+    $("tela-app").classList.toggle("menu-recolhido", recolher);
+    $("btn-menu").setAttribute("aria-expanded", String(!recolher));
+    try { localStorage.setItem("radar-menu", recolher ? "recolhido" : "aberto"); } catch (e) { /* sem armazenamento */ }
+  }
+  try { if (localStorage.getItem("radar-menu") === "recolhido") $("tela-app").classList.add("menu-recolhido"); } catch (e) { /* sem armazenamento */ }
+  $("btn-menu").addEventListener("click", () => {
+    if (LARGA_MENU.matches) return recolherMenu(false);   // tela larga: o botão ☰ só aparece com o menu recolhido
+    abrirMenu(!$("tela-app").classList.contains("menu-aberto"));
+  });
+  $("btn-recolher").addEventListener("click", () => (LARGA_MENU.matches ? recolherMenu(true) : abrirMenu(false)));
   $("veu").addEventListener("click", () => abrirMenu(false));
   $("abas").addEventListener("click", (ev) => { if (ev.target.closest("a")) abrirMenu(false); });
   // menu da conta (avatar)
@@ -370,7 +381,7 @@
 
   // ------------------------------------------------------------ listas de obras
   function filtrosPadrao(v) {
-    return { busca: "", mun: "", dest: "", janela: "", enc: "", status: "", salvas: false, area: "", especial: "", ordem: v === "minhas" ? "proxima" : "prioridade" };
+    return { busca: "", mun: "", dest: "", janela: "", enc: "", status: "", salvas: false, area: "", especial: "", ordem: v === "minhas" ? "proxima" : "entrada" };
   }
   function baseDaVista() {
     const todas = [...E.obras.values()];
@@ -547,7 +558,7 @@
     return `<div class="card-q${s.vencida || s.parada ? " atencao" : ""}" data-cno="${esc(o.cno)}" tabindex="0" role="button" aria-label="Abrir ${esc(o.tNome)}">
       <div class="q-top"><span class="mun">${esc(o.tMun || titulo(o.municipio))}</span><span class="q-area">${o.area ? nf.format(Math.round(o.area)) + " m²" : "–"}</span></div>
       <div class="q-obra">${esc(o.tNome)}</div>
-      ${o.nova ? `<span class="novo" title="Entrou na base nos últimos 7 dias">News</span>` : ""}
+      ${o.nova ? `<span class="novo" title="Entrou na base nos últimos 7 dias">Obra Nova</span>` : ""}
       ${o.janelas.length ? `<div class="q-prod">${o.janelas.map((j) => `<span class="mini" style="--c:${j.cor}">${esc(JANELA_CURTA[j.nome])}</span>`).join("")}</div>` : ""}
       ${equipe ? `<div class="q-quem">${esc(nomeDe(vid))}</div>` : ""}
       ${rodape ? `<div class="q-rodape">${rodape}</div>` : ""}
@@ -571,14 +582,14 @@
   }
   function cabecalhoObra(o) {
     const alertas = [];
-    if (o.nova) alertas.push(`<span class="novo" title="Entrou na base nos últimos 7 dias">News</span>`);
+    if (o.nova) alertas.push(`<span class="novo" title="Entrou na base nos últimos 7 dias">Obra Nova</span>`);
     if (o.susp) alertas.push(`<span class="alerta">área provavelmente digitada errada</span>`);
     if (!o.cnpj) alertas.push(`<span class="alerta">pessoa física</span>`);
     if (o.situacao && o.situacao !== "02") alertas.push(`<span class="alerta">situação no CNO: ${esc({ "01": "nula", "03": "suspensa", "14": "paralisada", "15": "encerrada" }[o.situacao] || o.situacao)}</span>`);
     return {
       cidade: `<div class="cidade">${ico("pin")}<div class="lugar"><span class="mun">${esc(o.tMun || titulo(o.municipio))}</span>${o.bairro ? `<span class="bairro">${esc(o.tBairro)}</span>` : ""}</div>
         <div class="area"><b>${o.area ? nf.format(Math.round(o.area)) : "–"}</b><small>m²</small></div></div>`,
-      tipos: `<div class="tipos"><span class="tipo">${ico(ICONE[o.destinacao] || "predio")}${esc(o.destinacao || "Tipo não informado")}</span>${o.categoria ? `<span class="cat">${esc(o.categoria)}</span>` : ""}${alertas.join("")}</div>`,
+      tipos: `<div class="tipos"><span class="tipo">${ico(ICONE[o.destinacao] || "predio")}${esc(o.destinacao || "Tipo não informado")}</span>${o.categoria && o.categoria !== "Obra Nova" ? `<span class="cat">${esc(o.categoria)}</span>` : ""}${alertas.join("")}</div>`,
       resp: `<div class="resp">${o.responsavel && o.responsavel !== o.nome ? `<span class="nome">${esc(o.tResp)}</span>` : ""}${o.cnpj ? `<span class="cnpj"><span class="mono">${esc(o.cnpjF)}</span><button type="button" class="copiar" data-copiar="${esc(o.cnpjF)}">Copiar CNPJ</button>${linkCnpja(o.cnpj)}</span>` : ""}<span>${esc(QUALIF[o.qualificacao] || "")}</span></div>`,
       local: `<div class="local"><span class="end">${esc(o.tEnd)}${o.cep ? " · CEP " + esc(o.cep) : ""}</span><a class="mapa" href="${esc(linkMapa(o))}" target="_blank" rel="noopener">${ico("mapa")}Abrir no mapa</a></div>`,
     };
@@ -645,7 +656,7 @@
     const agora = o.janelas.length
       ? o.janelas.map((j) => `<span class="mini" style="--c:${j.cor}">${esc(JANELA_CURTA[j.nome])}</span>`).join("")
       : o.passou ? `<span class="fraco">passou do prazo</span>` : `<span class="fraco">—</span>`;
-    const avisos = [o.nova ? `<span class="novo" title="Entrou na base nos últimos 7 dias">News</span>` : "", !o.cnpj ? `<span class="alerta">pessoa física</span>` : "",
+    const avisos = [o.nova ? `<span class="novo" title="Entrou na base nos últimos 7 dias">Obra Nova</span>` : "", !o.cnpj ? `<span class="alerta">pessoa física</span>` : "",
       o.susp ? `<span class="alerta">área suspeita</span>` : ""].join("");
     let vend;
     if (E.vista === "todas") {

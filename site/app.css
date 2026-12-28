@@ -181,6 +181,23 @@ textarea { min-height: 110px; resize: vertical; }
 .menu-itens a[aria-current="page"] { background: #fff; color: var(--navy); font-weight: 700; box-shadow: var(--sombra-item); }
 .menu-itens a[aria-current="page"]::after { content: ""; width: 8px; height: 8px; border-radius: 50%; background: var(--vermelho); flex: none; }
 .menu-itens a[aria-current="page"]:not(:has(.cont))::after { margin-left: auto; }
+.recolher { margin-top: auto; display: flex; align-items: center; gap: 10px; padding: 12px 14px; min-height: 48px; border: 0; border-radius: 14px;
+  background: transparent; color: var(--muted); font-weight: 700; font-size: 14px; cursor: pointer; white-space: nowrap; }
+.recolher:hover { background: rgb(255 255 255 / 0.75); color: var(--navy); }
+.recolher .ico { width: 20px; height: 20px; }
+/* menu recolhido (tela larga): some para o lado e volta pelo botão ☰ do cabeçalho */
+@media (min-width: 1100px) {
+  .app { transition: grid-template-columns 220ms ease; }
+  .app.menu-recolhido { grid-template-columns: 0 minmax(0, 1fr); }
+  .app.menu-recolhido .menu { visibility: hidden; overflow: hidden; padding-inline: 0; border-right-width: 0; }
+  .app.menu-recolhido .btn-menu { display: grid; place-items: center; width: 48px; height: 48px; border-radius: 14px; border: 1px solid var(--line);
+    background: #fff; color: var(--navy); cursor: pointer; box-shadow: var(--sombra-item); flex: none; }
+  .app.menu-recolhido .btn-menu .ico { width: 22px; height: 22px; }
+  .app.menu-recolhido .marca-mini { display: flex; align-items: center; gap: 8px; text-decoration: none; flex: none; align-self: center; }
+  .app.menu-recolhido .marca-mini .m-icone { width: 45px; margin: -5px -6px -11px; }
+  .app.menu-recolhido .marca-mini .m-nome { height: 28px; }
+}
+@media (min-width: 1100px) and (prefers-reduced-motion: reduce) { .app { transition: none; } }
 .principal { position: relative; min-width: 0; padding: 32px 40px 56px; overflow-x: clip; }
 .principal::before { content: ""; position: absolute; top: 0; left: 0; width: 260px; height: 3px; background: var(--vermelho); }
 .principal::after { content: ""; position: absolute; top: -190px; right: -170px; width: 560px; height: 560px; border-radius: 50%; pointer-events: none;
