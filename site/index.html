@@ -131,7 +131,7 @@
   <aside class="menu" id="menu" aria-label="Menu">
     <div class="menu-topo">
       <a class="menu-logo" href="#" aria-label="radar de obras — início"><img class="m-icone" src="marca/icone-claro.svg" alt=""><img class="m-nome" src="marca/nome-claro.svg" alt=""></a>
-      <span class="regiao">Pará</span>
+      <span class="regiao" id="menu-regiao" hidden></span>
     </div>
     <nav class="menu-itens" id="abas" aria-label="Seções"></nav>
     <button class="recolher" type="button" id="btn-recolher" aria-controls="menu"><svg class="ico"><use href="#i-recolher"/></svg><span>Recolher menu</span></button>
@@ -176,6 +176,8 @@
         <option value="representante">Representante</option>
         <option value="diretor">Diretor</option></select>
         <span class="ajuda-campo">Representante vê só as obras encaminhadas a ele. Diretor vê todas as obras da empresa e cuida da equipe.</span></div>
+      <div class="campo" id="pessoa-conta-campo" hidden><label for="pessoa-conta">Empresa</label><select id="pessoa-conta"></select>
+        <span class="ajuda-campo">Só o admin da plataforma escolhe a empresa. Quem for de outra empresa não aparece nesta lista de equipe.</span></div>
       <div class="aviso erro" id="pessoa-erro" hidden></div>
       <button class="btn primario" type="button" id="pessoa-criar">Criar acesso com senha provisória</button>
     </div>

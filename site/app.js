@@ -22,7 +22,7 @@
   const ICONE = { "Residencial multifamiliar": "predio", "Comercial salas e lojas": "loja", "Galpão industrial": "galpao",
     "Residencial unifamiliar": "casa", "Conjunto habitacional popular": "conjunto", "Casa popular": "casa", "Edifício de Garagens": "garagem" };
   const COLS = "cno,nome,responsavel,cnpj,qualificacao,situacao,data_inicio,data_registro,municipio,bairro,tipo_logradouro," +
-    "logradouro,numero,complemento,cep,area_principal,destinacao,destinacoes,categoria,vinculadas,prazo_meses,primeira_vez_em";
+    "logradouro,numero,complemento,cep,area_principal,destinacao,destinacoes,categoria,vinculadas,prazo_meses,primeira_vez_em,uf";
   const ESCALA_MAX = 130, LOTE = 40, LOTE_LISTA = 100, AREA_SUSPEITA = 300000, PAGINA = 1000;
   // nomes curtos dos tipos, para a lista
   const TIPO_CURTO = { "Residencial multifamiliar": "Prédio residencial", "Comercial salas e lojas": "Comercial",
@@ -35,6 +35,18 @@
 
   // ------------------------------------------------------------ utilidades
   const nf = new Intl.NumberFormat("pt-BR");
+  // estados: nome e preposição ("no Pará", "na Bahia", "em São Paulo")
+  const ESTADOS = { AC: ["Acre", "no"], AL: ["Alagoas", "em"], AP: ["Amapá", "no"], AM: ["Amazonas", "no"], BA: ["Bahia", "na"],
+    CE: ["Ceará", "no"], DF: ["Distrito Federal", "no"], ES: ["Espírito Santo", "no"], GO: ["Goiás", "em"], MA: ["Maranhão", "no"],
+    MT: ["Mato Grosso", "em"], MS: ["Mato Grosso do Sul", "em"], MG: ["Minas Gerais", "em"], PA: ["Pará", "no"], PB: ["Paraíba", "na"],
+    PR: ["Paraná", "no"], PE: ["Pernambuco", "em"], PI: ["Piauí", "no"], RJ: ["Rio de Janeiro", "no"], RN: ["Rio Grande do Norte", "no"],
+    RS: ["Rio Grande do Sul", "no"], RO: ["Rondônia", "em"], RR: ["Roraima", "em"], SC: ["Santa Catarina", "em"], SP: ["São Paulo", "em"],
+    SE: ["Sergipe", "em"], TO: ["Tocantins", "no"] };
+  const DE = { no: "do", na: "da", em: "de" };
+  // a área da empresa: "no Pará" / "do Pará" / "no PA"; com mais de um estado, "na sua área"
+  const umEstado = () => (E.ufs && E.ufs.length === 1 ? E.ufs[0] : null);
+  const noEstado = (sigla) => { const u = umEstado(), e = u && ESTADOS[u]; return e ? `${e[1]} ${sigla ? u : e[0]}` : "na sua área"; };
+  const doEstado = () => { const u = umEstado(), e = u && ESTADOS[u]; return e ? `${DE[e[1]]} ${e[0]}` : "da sua área"; };
   const $ = (id) => document.getElementById(id);
   const sem = (s) => (s || "").normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase();
   const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
@@ -73,7 +85,7 @@
     return s;
   }
   function linkMapa(o) {
-    const q = `${endereco(o)}, ${o.bairro || ""}, ${o.municipio} - PA, ${o.cep || ""}`;
+    const q = `${endereco(o)}, ${o.bairro || ""}, ${o.municipio} - ${o.uf || umEstado() || ""}, ${o.cep || ""}`;
     return "https://www.google.com/maps/search/?api=1&query=" + encodeURIComponent(q);
   }
   let toastTimer;
@@ -221,7 +233,7 @@
       partes.forEach(({ data, error }) => { if (error) throw error; links.push(...data); });
       const basicos = [...new Set(links.map((l) => l.cnpj_basico))];
       const [emps, salvas] = await Promise.all([
-        Promise.all(emBlocos(basicos, 150).map((b) => sb.from("empresas").select("cnpj_basico,nome,cnpjs,obras_total,obras_ativas,primeira_obra,ultima_obra").in("cnpj_basico", b))),
+        Promise.all(emBlocos(basicos, 150).map((b) => sb.from("empresas_resumo").select("cnpj_basico,nome,cnpjs,obras_total,obras_ativas,primeira_obra,ultima_obra").in("cnpj_basico", b))),
         paginar(() => sb.from("empresas_salvas").select("cnpj_basico").eq("usuario_id", E.eu.id).order("cnpj_basico")),
       ]);
       E.empresas = new Map();
@@ -268,6 +280,12 @@
         if (precisaTrocarSenha(user)) return pedirSenhaNova(user, perfil);
       }
       E.eu = perfil;
+      const { data: areas, error: eArea } = await E.sb.from("conta_areas").select("uf,cod_municipio").eq("conta_id", perfil.conta_id);
+      if (eArea) throw eArea;
+      E.ufs = [...new Set((areas || []).map((a) => a.uf))].sort();
+      const u = umEstado();
+      $("menu-regiao").textContent = u ? (ESTADOS[u] || [u])[0] : E.ufs.join(" · ");
+      $("menu-regiao").hidden = !E.ufs.length;
       await carregarTudo();
     } catch (e) {
       console.error(e);
@@ -1045,7 +1063,7 @@
   function historico(c) {
     const e = c.emp;
     if (!e.obras_total) return `<span class="fraco">—</span>`;
-    return `<span>${nf.format(e.obras_total)} obra${e.obras_total === 1 ? "" : "s"} no PA</span><span class="fraco">desde ${e.primeira_obra ? e.primeira_obra.slice(0, 4) : "?"} · última ${e.ultima_obra ? e.ultima_obra.slice(5, 7) + "/" + e.ultima_obra.slice(0, 4) : "?"}</span>`;
+    return `<span>${nf.format(e.obras_total)} obra${e.obras_total === 1 ? "" : "s"} ${noEstado(true)}</span><span class="fraco">desde ${e.primeira_obra ? e.primeira_obra.slice(0, 4) : "?"} · última ${e.ultima_obra ? e.ultima_obra.slice(5, 7) + "/" + e.ultima_obra.slice(0, 4) : "?"}</span>`;
   }
   function linhaEmpresa(c) {
     const filiais = (c.emp.cnpjs || []).length;
@@ -1123,7 +1141,7 @@
           <div><b>${c.naJanela}</b><span>na janela de produto agora</span></div>
           <div><b>${c.andamento}</b><span>em andamento (pelo prazo)</span></div>
           <div><b>${nf.format(Math.round(c.area))}</b><span>m² somados</span></div>
-          <div><b>${e.obras_total ? nf.format(e.obras_total) : "–"}</b><span>obras no PA desde ${e.primeira_obra ? e.primeira_obra.slice(0, 4) : "?"}</span></div>
+          <div><b>${e.obras_total ? nf.format(e.obras_total) : "–"}</b><span>obras ${noEstado(true)} desde ${e.primeira_obra ? e.primeira_obra.slice(0, 4) : "?"}</span></div>
         </div>
         ${c.naJanela ? `<div class="agora"><span class="rot">Janelas abertas:</span>${janelasResumo(c)}</div>` : ""}
         <section><h4>Cidades</h4><p style="margin:0">${esc(c.cidades.map(titulo).join(", "))}</p></section>
@@ -1334,8 +1352,17 @@
   I.mp = { modo: "municipio", dest: "", area: "", todos: false };
   async function carregarGeo() {
     if (I.geo) return I.geo;
-    const [mun, meso] = await Promise.all(["mapas/pa_municipios.geojson", "mapas/pa_mesorregioes.geojson"].map((u) => fetch(u).then((r) => { if (!r.ok) throw new Error(u + " " + r.status); return r.json(); })));
-    // projeção simples: o Pará fica perto do Equador
+    const pegar = (u) => fetch(u).then((r) => (r.ok ? r.json() : null)).catch(() => null);
+    const porUF = await Promise.all((E.ufs || []).map(async (uf) => {
+      const [m, r] = await Promise.all([pegar(`mapas/${uf.toLowerCase()}_municipios.geojson`), pegar(`mapas/${uf.toLowerCase()}_mesorregioes.geojson`)]);
+      if (!m || !r) return null;
+      m.features.forEach((f) => { f.properties.uf = uf; }); r.features.forEach((f) => { f.properties.uf = uf; });
+      return [m, r];
+    }));
+    const ok = porUF.filter(Boolean);
+    if (!ok.length) throw new Error("o mapa deste estado ainda não está disponível");
+    const mun = { features: ok.flatMap((x) => x[0].features) }, meso = { features: ok.flatMap((x) => x[1].features) };
+    // projeção simples: a região fica perto do Equador
     let minx = 180, maxx = -180, miny = 90, maxy = -90;
     const polys = (g) => (g.type === "MultiPolygon" ? g.coordinates : [g.coordinates]);
     meso.features.forEach((f) => polys(f.geometry).forEach((p) => p[0].forEach(([x, y]) => { minx = Math.min(minx, x); maxx = Math.max(maxx, x); miny = Math.min(miny, y); maxy = Math.max(maxy, y); })));
@@ -1355,7 +1382,7 @@
     };
     I.geo = {
       W, H,
-      mun: mun.features.map((f) => ({ ...f.properties, chave: normMun(f.properties.nome), ...forma(f) })),
+      mun: mun.features.map((f) => ({ ...f.properties, chave: f.properties.uf + "|" + normMun(f.properties.nome), ...forma(f) })),
       meso: meso.features.map((f) => ({ ...f.properties, ...forma(f) })),
     };
     return I.geo;
@@ -1374,7 +1401,7 @@
     const grupos = new Map();   // nome do município ou da região -> obras
     let fora = 0;
     obras.forEach((o) => {
-      const m = munPorChave.get(normMun(o.municipio));
+      const m = munPorChave.get((o.uf || umEstado() || "") + "|" + normMun(o.municipio));
       if (!m) { fora++; return; }
       const k = mp.modo === "regiao" ? m.mesorregiao : m.nome;
       if (!grupos.has(k)) grupos.set(k, []);
@@ -1383,7 +1410,7 @@
     I.mapaGrupos = grupos;
     const n = (k) => (grupos.get(k) || []).length;
     const max = Math.max(1, ...[...grupos.values()].map((l) => l.length));
-    let svg = `<svg class="mapa-svg" viewBox="0 0 ${geo.W} ${geo.H.toFixed(0)}" role="img" aria-label="Obras do radar ${mp.modo === "regiao" ? "por mesorregião" : "por município"} no Pará">`;
+    let svg = `<svg class="mapa-svg" viewBox="0 0 ${geo.W} ${geo.H.toFixed(0)}" role="img" aria-label="Obras do radar ${mp.modo === "regiao" ? "por mesorregião" : "por município"} ${noEstado()}">`;
     if (mp.modo === "regiao") {
       const passo = (v) => (v ? Math.min(5, Math.floor((v / max) * 6 - 1e-9)) : -1);
       geo.meso.forEach((g) => {
@@ -1595,13 +1622,13 @@
             ${[["mes", "Mês"], ["trimestre", "Trimestre"], ["ano", "Ano"]].map(([k, r]) => `<button type="button" data-m="gran:${k}" aria-pressed="${m.gran === k}">${r}</button>`).join("")}</div></div>
           <div class="campo"><span class="rotulo">Contar</span><div class="modos" role="group" aria-label="Contar por">
             <button type="button" data-m="metrica:obras" aria-pressed="${m.metrica === "obras"}">Obras</button><button type="button" data-m="metrica:m2" aria-pressed="${m.metrica === "m2"}">m²</button></div></div>
-          <div class="campo"><label for="m-cidade">Município</label><select id="m-cidade"><option value="">Todo o Pará</option>${todasCid.map((c) => `<option value="${esc(c.nome)}" ${m.cidade === c.nome ? "selected" : ""}>${esc(titulo(c.nome))}</option>`).join("")}</select></div>
+          <div class="campo"><label for="m-cidade">Município</label><select id="m-cidade"><option value="">Todos os municípios</option>${todasCid.map((c) => `<option value="${esc(c.nome)}" ${m.cidade === c.nome ? "selected" : ""}>${esc(titulo(c.nome))}</option>`).join("")}</select></div>
           <div class="campo"><label for="m-grupo">Tipo de obra</label><select id="m-grupo"><option value="">Todos</option>${GRUPOS.map((g) => `<option value="${g.id}" ${m.grupo === g.id ? "selected" : ""}>${g.nome}</option>`).join("")}</select></div>
           <label class="toggle" for="m-infra"><input id="m-infra" type="checkbox" ${m.infra ? "checked" : ""}> Incluir infraestrutura</label>
         </div>
       </section>
       <section class="cartao-viz" id="viz-mercado">
-        <div class="cab-viz"><h2>Obras que começaram ${m.cidade ? "em " + esc(titulo(m.cidade)) : "no Pará"}, por tipo</h2>
+        <div class="cab-viz"><h2>Obras que começaram ${m.cidade ? "em " + esc(titulo(m.cidade)) : noEstado()}, por tipo</h2>
           <p>Todas as obras, de qualquer tamanho e situação, desde 2020, pela data de início. Sem regularizações de obras antigas.</p></div>
         <div class="legenda-viz">${GRUPOS.filter((g) => !m.grupo || g.id === m.grupo).map((g) => `<span><i style="background:${g.cor}"></i>${esc(g.nome)}</span>`).join("")}
           <span class="fraco"><i class="parcial-chave"></i>período incompleto</span></div>
@@ -1794,17 +1821,28 @@
     $("pessoa-papel").value = "representante"; $("pessoa-erro").hidden = true;
     $("pessoa-titulo").textContent = "Adicionar pessoa";
     $("pessoa-campos").hidden = false; $("pessoa-pronto").hidden = true; $("pessoa-pronto").innerHTML = "";
+    $("pessoa-conta-campo").hidden = true;
     $("dlg-pessoa").showModal();
     setTimeout(() => $("pessoa-nome").focus(), 50);
+    // admin da plataforma: pode cadastrar o diretor de outra empresa
+    if (E.eu.plataforma) {
+      E.sb.from("contas").select("id,nome,situacao").order("id").then(({ data }) => {
+        const ativas = (data || []).filter((c) => c.situacao === "ativa");
+        if (ativas.length < 2) return;
+        $("pessoa-conta").innerHTML = ativas.map((c) => `<option value="${c.id}" ${c.id === E.eu.conta_id ? "selected" : ""}>${esc(c.nome)}${c.id === E.eu.conta_id ? " (a sua)" : ""}</option>`).join("");
+        $("pessoa-conta-campo").hidden = false;
+      });
+    }
   }
   async function criarPessoa() {
     const nome = $("pessoa-nome").value.trim(), email = $("pessoa-email").value.trim(), papel = $("pessoa-papel").value;
+    const conta = !$("pessoa-conta-campo").hidden && $("pessoa-conta").value ? Number($("pessoa-conta").value) : null;
     const erro = (t) => { $("pessoa-erro").textContent = t; $("pessoa-erro").hidden = false; };
     if (nome.length < 2) return erro("Escreva o nome da pessoa.");
     if (!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(email)) return erro("Confira o e-mail.");
     const btn = $("pessoa-criar"); btn.disabled = true; btn.textContent = "Criando acesso…"; $("pessoa-erro").hidden = true;
     try {
-      const d = await chamarApi("/api/equipe/pessoas", { nome, email, papel });
+      const d = await chamarApi("/api/equipe/pessoas", conta && conta !== E.eu.conta_id ? { nome, email, papel, conta_id: conta } : { nome, email, papel });
       mostrarAcesso(d, "criado");
       await recarregarPerfis();
       if (E.vista === "equipe") renderEquipe();
@@ -1827,7 +1865,7 @@
       + `Endereço: ${location.origin}\nE-mail: ${d.email}\nSenha provisória: ${d.senha}\n\nNo primeiro acesso, o sistema pede para você criar a sua senha.`;
     $("pessoa-titulo").textContent = tipo === "criado" ? "Acesso criado" : "Senha provisória nova";
     $("pessoa-pronto").innerHTML = `
-      <p>${tipo === "criado" ? `<b>${esc(d.nome)}</b> já faz parte da equipe.` : `A senha antiga de <b>${esc(d.nome)}</b> deixou de funcionar.`} Envie o acesso para a pessoa:</p>
+      <p>${tipo === "criado" ? (d.empresa ? `<b>${esc(d.nome)}</b> já faz parte da empresa <b>${esc(d.empresa)}</b>.` : `<b>${esc(d.nome)}</b> já faz parte da equipe.`) : `A senha antiga de <b>${esc(d.nome)}</b> deixou de funcionar.`} Envie o acesso para a pessoa:</p>
       <div class="acesso-caixa">
         <div><span>Endereço</span><b>${esc(location.origin)}</b></div>
         <div><span>E-mail</span><b>${esc(d.email)}</b></div>
@@ -1942,8 +1980,8 @@
     else if (prio === "media") motivo = `${pl(andamento.length, "obra em andamento", "obras em andamento")}, nenhuma cadastrada nos últimos 6 meses`;
     else if (prio === "baixa") motivo = [radar.length ? `${pl(radar.length, "obra ativa", "obras ativas")} já no fim ou provavelmente concluída${radar.length === 1 ? "" : "s"}` : "",
       fora ? `${pl(fora, "obra ativa", "obras ativas")} fora do radar (sem área, antes de 2023 ou infraestrutura)` : ""].filter(Boolean).join(" · ");
-    else motivo = emp && emp.obras_total ? `nenhuma obra ativa · ${pl(emp.obras_total, "obra", "obras")} no histórico do Pará${emp.ultima_obra ? `, a última iniciada em ${emp.ultima_obra.slice(0, 4)}` : ""}`
-      : "nenhuma obra registrada no Pará com esse CNPJ";
+    else motivo = emp && emp.obras_total ? `nenhuma obra ativa · ${pl(emp.obras_total, "obra", "obras")} no histórico ${doEstado()}${emp.ultima_obra ? `, a última iniciada em ${emp.ultima_obra.slice(0, 4)}` : ""}`
+      : `nenhuma obra registrada ${noEstado()} com esse CNPJ`;
     const viaRaiz = lst.length > 0 && lst.every((x) => x.via_raiz);
     const nome = it.nome || (emp && emp.nome) || "CNPJ " + fmtCnpj(it.cnpj);
     return { it, emp, obras: lst, radar: radar.length, fora, andamento: andamento.length, novas: novas.length, pontos, prio, recente, motivo, viaRaiz,
@@ -1971,7 +2009,7 @@
       }
       const hist = new Map();
       const partes = await Promise.all(emBlocosImp([...new Set(cnpjs.map((c) => c.slice(0, 8)))], 150)
-        .map((b) => E.sb.from("empresas").select("cnpj_basico,nome,obras_total,primeira_obra,ultima_obra").in("cnpj_basico", b)));
+        .map((b) => E.sb.from("empresas_resumo").select("cnpj_basico,nome,obras_total,primeira_obra,ultima_obra").in("cnpj_basico", b)));
       for (const { data, error } of partes) { if (error) throw error; (data || []).forEach((e) => hist.set(e.cnpj_basico, e)); }
       if (IMP.atual !== id) return;
       IMP.itens = itens;

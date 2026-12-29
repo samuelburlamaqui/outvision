@@ -34,7 +34,7 @@ concurrency:
 
 env:
   TOKEN_CNO: "PC6732BXG9B98W3"   # link público da Receita com o cno.zip
-  UF: "PA"
+  UF: "PA"   # usado só se o banco ainda não tiver a área contratada das empresas
   DIAS_ENTRE_CARGAS: "3"
   # última reserva, se a Receita falhar e não houver arquivo guardado: cópia publicada no GitHub
   CNO_RESERVA_URL: "https://github.com/samuelburlamaqui/obras/releases/download/arquivo/cno.zip"
@@ -119,4 +119,8 @@ jobs:
         if: steps.precisa.outputs.sim == '1'
         run: |
           pasta="${{ steps.arquivo.outputs.pasta }}"
-          python pipeline/carregar_supabase.py "$pasta" --uf "$UF" --manifesto "$pasta/manifesto.json"
+          # estados que alguma empresa ativa contratou (o banco só guarda obras desses estados)
+          ufs=$(psql "$DATABASE_URL" -tAc "select string_agg(distinct a.uf, ',' order by a.uf) from public.conta_areas a join public.contas c on c.id = a.conta_id where c.situacao = 'ativa'" 2>/dev/null || true)
+          ufs="${ufs:-$UF}"
+          echo "estados contratados: $ufs"
+          python pipeline/carregar_supabase.py "$pasta" --uf "$ufs" --manifesto "$pasta/manifesto.json"

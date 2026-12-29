@@ -85,8 +85,8 @@ def para_utf8(caminho: str, tmp: str) -> str:
     return destino
 
 
-def montar_obras(csvs: dict[str, str], uf: str, tmp: str) -> tuple[list[dict], list[tuple], list[tuple]]:
-    """Devolve (obras, ligações obra↔empresa, empresas agrupadas pela raiz do CNPJ)."""
+def montar_obras(csvs: dict[str, str], ufs: list[str], tmp: str) -> tuple[list[dict], list[tuple], list[tuple], list[tuple]]:
+    """Devolve (obras, ligações obra↔empresa, empresas agrupadas pela raiz do CNPJ, histórico das empresas por estado)."""
     con = duckdb.connect()
     con.execute("SET preserve_insertion_order=false")
     leitura = "delim=',', header=true, all_varchar=true, quote='\"', escape='\"', ignore_errors=true, null_padding=true"
@@ -103,11 +103,15 @@ def montar_obras(csvs: dict[str, str], uf: str, tmp: str) -> tuple[list[dict], l
         if int(esperado) != total:
             raise SystemExit(f"cno.csv incompleto: {total} linhas lidas, {int(esperado)} esperadas")
         log(f"cno.csv completo: {total:,} obras no Brasil")
-    con.execute("CREATE TABLE obras_uf AS SELECT * FROM cno WHERE \"Estado\" = ?", [uf])
+    con.execute("CREATE TABLE obras_uf AS SELECT * FROM cno WHERE list_contains(?, \"Estado\")", [ufs])
     con.execute("CREATE TABLE nomes AS SELECT \"NI do responsável\" AS ni, min(\"Nome empresarial\") AS nome "
                 "FROM cno WHERE \"NI do responsável\" <> '' AND \"Nome empresarial\" <> '' GROUP BY 1")
     con.execute("DROP TABLE cno")
-    log(f"{con.execute('SELECT count(*) FROM obras_uf').fetchone()[0]:,} obras em {uf}")
+    for uf, n in con.execute('SELECT "Estado", count(*) FROM obras_uf GROUP BY 1 ORDER BY 1').fetchall():
+        log(f"{n:,} obras em {uf}")
+    faltam = sorted(set(ufs) - {r[0] for r in con.execute('SELECT DISTINCT "Estado" FROM obras_uf').fetchall()})
+    if faltam:
+        raise SystemExit(f"nenhuma obra no arquivo para: {', '.join(faltam)}")
 
     log("lendo áreas, CNAEs e vínculos")
     con.execute(f"""
@@ -189,13 +193,24 @@ def montar_obras(csvs: dict[str, str], uf: str, tmp: str) -> tuple[list[dict], l
         LEFT JOIN nomes_raiz nr ON nr.raiz = substr(l.cnpj, 1, 8)
         GROUP BY 1 ORDER BY 1
     """).fetchall()
+    # o mesmo histórico, separado por estado (cada empresa assinante vê o dos estados dela)
+    por_uf = con.execute("""
+        SELECT substr(l.cnpj, 1, 8) AS raiz, o."Estado" AS uf,
+               count(DISTINCT l.cno) AS obras_total,
+               count(DISTINCT l.cno) FILTER (WHERE o."Situação" = '02') AS obras_ativas,
+               min(TRY_CAST(o."Data de início" AS DATE)) AS primeira,
+               max(TRY_CAST(o."Data de início" AS DATE)) AS ultima
+        FROM ligacoes l
+        JOIN obras_uf o ON o."CNO" = l.cno
+        GROUP BY 1, 2 ORDER BY 1, 2
+    """).fetchall()
     ligacoes = con.execute(
         "SELECT cno, cnpj, substr(cnpj, 1, 8), papel, qualificacao, ativo FROM ligacoes ORDER BY 1, 2, 4, 5").fetchall()
     log(f"{len(empresas):,} empresas e {len(ligacoes):,} ligações obra↔empresa")
-    return obras, ligacoes, empresas
+    return obras, ligacoes, empresas, por_uf
 
 
-def gravar(obras: list[dict], ligacoes: list[tuple], empresas: list[tuple], url: str,
+def gravar(obras: list[dict], ligacoes: list[tuple], empresas: list[tuple], por_uf: list[tuple], url: str,
            arquivo_modificado: str | None) -> dict:
     sem_cno = [c for c in COLUNAS if c != "cno"]
     with psycopg.connect(url, autocommit=False) as conn, conn.cursor() as cur:
@@ -205,10 +220,18 @@ def gravar(obras: list[dict], ligacoes: list[tuple], empresas: list[tuple], url:
         with cur.copy(f"COPY carga ({', '.join(COLUNAS)}) FROM STDIN") as cp:
             for o in obras:
                 cp.write_row([o[c] for c in COLUNAS])
+        # estado que entra na base pela primeira vez: as obras dele não são "novas" para o radar
+        # (a data de entrada passa a ser a do cadastro na Receita, e a etiqueta "Obra Nova" fica só nas recentes)
+        cur.execute("SELECT DISTINCT uf FROM carga EXCEPT SELECT DISTINCT uf FROM public.obras")
+        estreantes = sorted(r[0] for r in cur.fetchall() if r[0])
+        if estreantes:
+            cur.execute("""UPDATE carga SET primeira_vez_em = coalesce(data_registro, data_inicio, current_date)::timestamptz
+                           WHERE uf = ANY(%s)""", (estreantes,))
+            log(f"primeira carga de {', '.join(estreantes)}: {cur.rowcount:,} obras com a data de cadastro na Receita")
         mudou = " OR ".join(f"o.{c} IS DISTINCT FROM excluded.{c}" for c in sem_cno)
         cur.execute(f"""
-            INSERT INTO public.obras AS o ({', '.join(COLUNAS)})
-            SELECT {', '.join(COLUNAS)} FROM carga
+            INSERT INTO public.obras AS o ({', '.join(COLUNAS)}, primeira_vez_em)
+            SELECT {', '.join(COLUNAS)}, primeira_vez_em FROM carga
             ON CONFLICT (cno) DO UPDATE SET
               {', '.join(f'{c} = excluded.{c}' for c in sem_cno)},
               atualizado_em = now()
@@ -236,6 +259,22 @@ def gravar(obras: list[dict], ligacoes: list[tuple], empresas: list[tuple], url:
                                     excluded.primeira_obra, excluded.ultima_obra)
         """)
         log(f"empresas: {cur.rowcount:,} novas ou alteradas")
+        cur.execute("SELECT to_regclass('public.empresas_uf') IS NOT NULL")
+        if cur.fetchone()[0]:
+            cur.execute("""CREATE TEMP TABLE empuf_carga (cnpj_basico text, uf text, obras_total int, obras_ativas int,
+                           primeira_obra date, ultima_obra date) ON COMMIT DROP""")
+            with cur.copy("COPY empuf_carga FROM STDIN") as cp:
+                for e in por_uf:
+                    cp.write_row(e)
+            cur.execute("""
+                INSERT INTO public.empresas_uf AS e (cnpj_basico, uf, obras_total, obras_ativas, primeira_obra, ultima_obra)
+                SELECT * FROM empuf_carga
+                ON CONFLICT (cnpj_basico, uf) DO UPDATE SET obras_total = excluded.obras_total,
+                  obras_ativas = excluded.obras_ativas, primeira_obra = excluded.primeira_obra, ultima_obra = excluded.ultima_obra
+                WHERE (e.obras_total, e.obras_ativas, e.primeira_obra, e.ultima_obra)
+                      IS DISTINCT FROM (excluded.obras_total, excluded.obras_ativas, excluded.primeira_obra, excluded.ultima_obra)
+            """)
+            log(f"histórico por estado: {cur.rowcount:,} linhas novas ou alteradas")
 
         # ligações obra↔empresa: espelha o arquivo para as obras desta carga
         cur.execute("""CREATE TEMP TABLE oe_carga (cno text, cnpj text, cnpj_basico text, papel text,
@@ -269,7 +308,7 @@ def gravar(obras: list[dict], ligacoes: list[tuple], empresas: list[tuple], url:
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("origem", help="cno.zip ou pasta com os arquivos baixados")
-    ap.add_argument("--uf", default="PA")
+    ap.add_argument("--uf", default="PA", help="estado ou estados separados por vírgula (ex.: PA,AP)")
     ap.add_argument("--manifesto", help="manifesto.json do baixar_receita.py (para registrar a data do arquivo)")
     a = ap.parse_args()
     url = os.environ.get("DATABASE_URL")
@@ -288,15 +327,18 @@ def main() -> int:
     tmp = tempfile.mkdtemp(prefix="cno_")
     try:
         csvs = localizar_csvs(a.origem, tmp)
-        obras, ligacoes, empresas = montar_obras(csvs, a.uf, tmp)
+        ufs = sorted({u.strip().upper() for u in a.uf.split(",") if u.strip()})
+        if not ufs or any(len(u) != 2 or not u.isalpha() for u in ufs):
+            raise SystemExit(f"estado inválido: {a.uf}")
+        obras, ligacoes, empresas, por_uf = montar_obras(csvs, ufs, tmp)
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
-    res = gravar(obras, ligacoes, empresas, url, modificado)
+    res = gravar(obras, ligacoes, empresas, por_uf, url, modificado)
     log(f"carga {res['carga']}: {res['lidas']:,} obras lidas, {res['novas']:,} novas, {res['atualizadas']:,} atualizadas")
     resumo = os.environ.get("GITHUB_STEP_SUMMARY")
     if resumo:
         with open(resumo, "a", encoding="utf-8") as f:
-            f.write(f"### Carga de obras ({a.uf})\n\nArquivo da Receita: {modificado or 'desconhecido'}\n\n"
+            f.write(f"### Carga de obras ({', '.join(ufs)})\n\nArquivo da Receita: {modificado or 'desconhecido'}\n\n"
                     f"| Lidas | Novas | Atualizadas |\n|---:|---:|---:|\n"
                     f"| {res['lidas']:,} | {res['novas']:,} | {res['atualizadas']:,} |\n")
     return 0

@@ -73,7 +73,7 @@ async function api(request, env, caminho) {
   const quem = Array.isArray(eu.dados) ? eu.dados[0] : null;
   if (!quem || quem.papel !== "diretor") return json(403, { erro: "Só o diretor da empresa pode cadastrar pessoas e gerar senhas." });
 
-  const vincular = (id, papel, nome) => sb("POST", "/rest/v1/rpc/vincular_pessoa", { p_id: id, p_conta: quem.conta_id, p_papel: papel, p_nome: nome });
+  const vincular = (id, conta, papel, nome) => sb("POST", "/rest/v1/rpc/vincular_pessoa", { p_id: id, p_conta: conta, p_papel: papel, p_nome: nome });
   const perfilPor = async (campo, valor) => {
     const r = await sb("GET", `/rest/v1/perfis?${campo}=eq.${encodeURIComponent(valor)}&select=id,conta_id,papel,plataforma,nome,email`);
     return r.ok && Array.isArray(r.dados) ? r.dados[0] || null : undefined;
@@ -86,10 +86,22 @@ async function api(request, env, caminho) {
     const papel = corpo.papel === "diretor" ? "diretor" : "representante";
     if (nome.length < 2 || nome.length > 120) return json(400, { erro: "Escreva o nome da pessoa (de 2 a 120 letras)." });
     if (!EMAIL.test(email) || email.length > 254) return json(400, { erro: "Confira o e-mail." });
+    // a empresa: a do diretor; só o admin da plataforma pode cadastrar em outra empresa
+    let conta = quem.conta_id, contaNome = null;
+    if (corpo.conta_id !== undefined && corpo.conta_id !== null && String(corpo.conta_id) !== String(quem.conta_id)) {
+      if (!quem.plataforma) return json(403, { erro: "Você só pode cadastrar pessoas na sua empresa." });
+      if (!/^\d{1,12}$/.test(String(corpo.conta_id))) return json(400, { erro: "Empresa inválida." });
+      const c = await sb("GET", `/rest/v1/contas?id=eq.${String(corpo.conta_id)}&select=id,nome,situacao`);
+      const ct = c.ok && Array.isArray(c.dados) ? c.dados[0] : undefined;
+      if (ct === undefined && !c.ok) return json(502, { erro: "Não foi possível conferir a empresa. Tente de novo." });
+      if (!ct) return json(404, { erro: "Empresa não encontrada." });
+      if (ct.situacao !== "ativa") return json(409, { erro: "Esta empresa está suspensa." });
+      conta = ct.id; contaNome = ct.nome;
+    }
     const senha = senhaProvisoria();
     const criado = await sb("POST", "/auth/v1/admin/users", {
       email, password: senha, email_confirm: true,
-      user_metadata: { nome, trocar_senha: true }, app_metadata: { conta_id: quem.conta_id, papel },
+      user_metadata: { nome, trocar_senha: true }, app_metadata: { conta_id: conta, papel },
     });
     let id = criado.ok && criado.dados ? criado.dados.id || (criado.dados.user && criado.dados.user.id) : null;
     if (!criado.ok) {
@@ -101,16 +113,16 @@ async function api(request, env, caminho) {
       const ja = await perfilPor("email", email);
       if (ja === undefined) return json(502, { erro: "Não foi possível conferir o e-mail. Tente de novo." });
       if (!ja) return json(409, { erro: "Este e-mail já tem login, mas não foi possível cadastrá-lo. Fale com o suporte." });
-      if (ja.conta_id === quem.conta_id) return json(409, { erro: "Esta pessoa já está na equipe. Se ela perdeu a senha, use “Nova senha” na linha dela." });
+      if (ja.conta_id === conta) return json(409, { erro: "Esta pessoa já está na equipe. Se ela perdeu a senha, use “Nova senha” na linha dela." });
       if (ja.conta_id !== null || ja.plataforma) return json(409, { erro: "Este e-mail já tem acesso ao radar de obras. Use outro e-mail." });
       const r = await sb("PUT", `/auth/v1/admin/users/${ja.id}`, { password: senha, email_confirm: true, user_metadata: { nome, trocar_senha: true } });
       if (!r.ok) return json(502, { erro: "Não foi possível criar a senha provisória. Tente de novo." });
       id = ja.id;
     }
     if (!id || !UUID.test(id)) return json(502, { erro: "O Supabase não devolveu o login criado. Recarregue a página para conferir." });
-    const v = await vincular(id, papel, nome);
+    const v = await vincular(id, conta, papel, nome);
     if (!v.ok || v.dados !== true) return json(502, { erro: "O login foi criado, mas não entrou na equipe. Tente cadastrar de novo." });
-    return json(201, { id, nome, email, papel, senha });
+    return json(201, contaNome ? { id, nome, email, papel, senha, empresa: contaNome } : { id, nome, email, papel, senha });
   }
 
   // ---- gerar nova senha provisória para um representante da equipe
