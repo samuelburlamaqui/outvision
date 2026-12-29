@@ -45,8 +45,11 @@
   const DE = { no: "do", na: "da", em: "de" };
   // a área da empresa: "no Pará" / "do Pará" / "no PA"; com mais de um estado, "na sua área"
   const umEstado = () => (E.ufs && E.ufs.length === 1 ? E.ufs[0] : null);
-  const noEstado = (sigla) => { const u = umEstado(), e = u && ESTADOS[u]; return e ? `${e[1]} ${sigla ? u : e[0]}` : "na sua área"; };
-  const doEstado = () => { const u = umEstado(), e = u && ESTADOS[u]; return e ? `${DE[e[1]]} ${e[0]}` : "da sua área"; };
+  const noEstado = (sigla, uf) => { const u = uf || umEstado(), e = u && ESTADOS[u]; return e ? `${e[1]} ${sigla ? u : e[0]}` : "na sua área"; };
+  const doEstado = (uf) => { const u = uf || umEstado(), e = u && ESTADOS[u]; return e ? `${DE[e[1]]} ${e[0]}` : "da sua área"; };
+  const nomeEstado = (u) => (ESTADOS[u] || [u])[0];
+  // a pessoa pode receber obras deste estado? (o banco confere de novo ao encaminhar)
+  const podeVerUF = (p, uf) => !uf || p.plataforma || ((E.areaConta || []).includes(uf) && (!p.ufs || p.ufs.includes(uf)));
   const $ = (id) => document.getElementById(id);
   const sem = (s) => (s || "").normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase();
   const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
@@ -106,7 +109,7 @@
     links: new Map(), empresas: new Map(), salvas: new Set(), construtoras: new Map(), temEmpresas: false,
   };
   // diretor = admin da conta (também representante); cada conta só recebe do banco os próprios dados
-  const PERFIL_COLS = "id,nome,email,papel,ativo,plataforma,conta_id";
+  let PERFIL_COLS = "id,nome,email,papel,ativo,plataforma,conta_id,ufs";
   const ehAdmin = () => E.eu && (E.eu.papel === "diretor" || E.eu.papel === "admin"); // "admin" = nome antigo (v1.0)
   const nomeDe = (id) => { const p = E.perfis.find((x) => x.id === id); return p ? p.nome || p.email : "—"; };
   const encDe = (cno) => E.enc.filter((e) => e.cno === cno);
@@ -167,7 +170,7 @@
     o.area = o.area_principal == null ? null : Number(o.area_principal);
     o.susp = o.area != null && o.area > AREA_SUSPEITA;
     o.cnpjF = fmtCnpj(o.cnpj);
-    o.tNome = titulo(o.nome); o.tResp = titulo(o.responsavel); o.tBairro = titulo(o.bairro); o.tMun = titulo(o.municipio);
+    o.tNome = titulo(o.nome); o.tResp = titulo(o.responsavel); o.tBairro = titulo(o.bairro); o.tMun = titulo(o.municipio) + (E.ufs && E.ufs.length > 1 && o.uf ? " · " + o.uf : "");
     o.tEnd = titulo(endereco(o)); o.tVinc = titulo(fmtCnpjsNoTexto(o.vinculadas));
     o.busca = sem([o.nome, o.responsavel, o.cnpj, o.cnpjF, o.bairro, o.municipio, endereco(o), o.vinculadas, o.cno, o.destinacoes].join(" "));
     return o;
@@ -270,7 +273,11 @@
   async function entrar(user) {
     msg("Carregando obras…");
     try {
-      const { data: perfil, error } = await E.sb.from("perfis").select(PERFIL_COLS).eq("id", user.id).maybeSingle();
+      let { data: perfil, error } = await E.sb.from("perfis").select(PERFIL_COLS).eq("id", user.id).maybeSingle();
+      if (error && /ufs/.test(error.message || "")) {
+        PERFIL_COLS = PERFIL_COLS.replace(",ufs", "");
+        ({ data: perfil, error } = await E.sb.from("perfis").select(PERFIL_COLS).eq("id", user.id).maybeSingle());
+      }
       if (error) throw error;
       if (!perfil) return msg("Seu usuário não tem perfil no sistema. Fale com o administrador.", { rotulo: "Sair", fn: sair });
       if (!perfil.ativo) return msg("Seu acesso está desativado. Fale com o diretor da sua empresa.", { rotulo: "Sair", fn: sair });
@@ -280,9 +287,14 @@
         if (precisaTrocarSenha(user)) return pedirSenhaNova(user, perfil);
       }
       E.eu = perfil;
-      const { data: areas, error: eArea } = await E.sb.from("conta_areas").select("uf,cod_municipio").eq("conta_id", perfil.conta_id);
+      const [{ data: areas, error: eArea }, est] = await Promise.all([
+        E.sb.from("conta_areas").select("uf,cod_municipio").eq("conta_id", perfil.conta_id),
+        E.sb.rpc("meus_estados")]);
       if (eArea) throw eArea;
-      E.ufs = [...new Set((areas || []).map((a) => a.uf))].sort();
+      E.areaConta = [...new Set((areas || []).map((a) => a.uf))].sort();
+      E.ufs = est && !est.error && Array.isArray(est.data)
+        ? [...new Set(est.data.map((x) => (typeof x === "string" ? x : Object.values(x || {})[0])).filter(Boolean))].sort()
+        : E.areaConta.filter((u) => !perfil.ufs || perfil.ufs.includes(u));
       const u = umEstado();
       $("menu-regiao").textContent = u ? (ESTADOS[u] || [u])[0] : E.ufs.join(" · ");
       $("menu-regiao").hidden = !E.ufs.length;
@@ -473,7 +485,7 @@
 
   // ------------------------------------------------------------ listas de obras
   function filtrosPadrao(v) {
-    return { busca: "", mun: "", dest: "", janela: "", enc: "", status: "", salvas: false, area: "", especial: "", ordem: v === "minhas" ? "proxima" : "entrada" };
+    return { busca: "", uf: "", mun: "", dest: "", janela: "", enc: "", status: "", salvas: false, area: "", especial: "", ordem: v === "minhas" ? "proxima" : "entrada" };
   }
   function baseDaVista() {
     const todas = [...E.obras.values()];
@@ -487,9 +499,14 @@
     if (E.vista === "insights") return renderInsights();
     if (E.vista === "importacao") return renderImportacao();
     const f = (E.filtros[E.vista] = E.filtros[E.vista] || filtrosPadrao(E.vista));
-    const base = baseDaVista();
-    const porMun = {}, porDest = {};
-    base.forEach((o) => { porMun[o.municipio] = (porMun[o.municipio] || 0) + 1; porDest[o.destinacao || "Não informado"] = (porDest[o.destinacao || "Não informado"] || 0) + 1; });
+    const base = baseDaVista(), multi = E.ufs.length > 1;
+    const porUF = {}; if (multi) base.forEach((o) => { porUF[o.uf] = (porUF[o.uf] || 0) + 1; });
+    const baseUF = f.uf ? base.filter((o) => o.uf === f.uf) : base;
+    const porMun = {}, porDest = {}, ufDoMun = {};
+    baseUF.forEach((o) => { porMun[o.municipio] = (porMun[o.municipio] || 0) + 1; ufDoMun[o.municipio] = o.uf; porDest[o.destinacao || "Não informado"] = (porDest[o.destinacao || "Não informado"] || 0) + 1; });
+    const nomeMun = (k) => titulo(k) + (multi && !f.uf && ufDoMun[k] ? " · " + ufDoMun[k] : "");
+    const filtroUF = multi ? `<div class="campo"><label for="f-uf">Estado</label><select id="f-uf"><option value="">Todos os estados</option>
+      ${E.ufs.map((u) => `<option value="${u}" ${f.uf === u ? "selected" : ""}>${esc(nomeEstado(u))} (${nf.format(porUF[u] || 0)})</option>`).join("")}</select></div>` : "";
     const opt = (obj, sel, fmt) => Object.entries(obj).sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
       .map(([k, n]) => `<option value="${esc(k)}" ${k === sel ? "selected" : ""}>${esc(fmt ? fmt(k) : k)} (${n})</option>`).join("");
     const vendedores = E.perfis.filter((p) => p.ativo);
@@ -512,7 +529,8 @@
       <section class="painel" aria-label="Filtros">
         <div class="linha">
           <div class="campo largo"><label for="f-busca">Buscar</label><input id="f-busca" type="search" value="${esc(f.busca)}" placeholder="Obra, construtora, CNPJ, bairro…" autocomplete="off"></div>
-          <div class="campo"><label for="f-mun">Município</label><select id="f-mun"><option value="">Todos</option>${opt(porMun, f.mun, titulo)}</select></div>
+          ${filtroUF}
+          <div class="campo"><label for="f-mun">Município</label><select id="f-mun"><option value="">Todos</option>${opt(porMun, f.mun, nomeMun)}</select></div>
           <div class="campo"><label for="f-dest">Tipo de obra</label><select id="f-dest"><option value="">Todos</option>${opt(porDest, f.dest)}</select></div>
           <div class="campo"><label for="f-area">Área mínima</label><select id="f-area">${AREAS.map(([v, r]) => `<option value="${v}" ${String(f.area) === v ? "selected" : ""}>${r}</option>`).join("")}</select></div>
           ${filtroEnc}
@@ -542,7 +560,7 @@
     const f = E.filtros[E.vista];
     const enc = E.modo === "quadro" && E.vista === "todas" ? encDoQuadro(f) : f.enc;
     const q = sem(f.busca.trim());
-    return baseDaVista().filter((o) => (!q || o.busca.includes(q)) && (!f.mun || o.municipio === f.mun) &&
+    return baseDaVista().filter((o) => (!q || o.busca.includes(q)) && (!f.uf || o.uf === f.uf) && (!f.mun || o.municipio === f.mun) &&
       (!f.dest || (o.destinacao || "Não informado") === f.dest) && (!f.salvas || deEmpresaSalva(o.cno)) &&
       (!f.area || (o.area || 0) >= Number(f.area)) && (!f.especial || (ESPECIAIS[f.especial] || {}).teste(o)) &&
       (!enc || (enc === "sem" ? !encDe(o.cno).length : enc === "com" ? encDe(o.cno).length > 0 : encDe(o.cno).some((e) => e.vendedor_id === enc))));
@@ -704,7 +722,7 @@
     const btnDet = `<button class="btn" type="button" data-detalhe="${esc(o.cno)}">Detalhes e anotações${n ? ` (${n})` : ""}</button>`;
     if (E.vista === "todas") {
       const encs = encDe(o.cno);
-      const opcoes = encs.length ? [] : E.perfis.filter((p) => p.ativo);
+      const opcoes = encs.length ? [] : E.perfis.filter((p) => p.ativo && podeVerUF(p, o.uf));
       const pessoas = encs.map((e) => {
         const st = (acompDe(o.cno, e.vendedor_id) || {}).status || "nova";
         return `<span class="pessoa">${esc(nomeDe(e.vendedor_id))} <span class="status" data-s="${st}">${esc(STATUS_NOME[st])}</span>
@@ -712,7 +730,7 @@
       }).join("");
       return `<div class="acoes">
         ${pessoas ? `<div class="atribuidos">${pessoas}</div>` : ""}
-        <div class="linha">${opcoes.length ? `<select data-encaminhar="${esc(o.cno)}" aria-label="Encaminhar obra"><option value="">Encaminhar para…</option>${opcoes.map((p) => `<option value="${esc(p.id)}">${esc(p.nome || p.email)}</option>`).join("")}</select>` : ""}${btnDet}</div>
+        <div class="linha">${opcoes.length ? `<select data-encaminhar="${esc(o.cno)}" aria-label="Encaminhar obra"><option value="">Encaminhar para…</option>${opcoes.map((p) => `<option value="${esc(p.id)}">${esc(p.nome || p.email)}</option>`).join("")}</select>` : !encs.length ? `<span class="fraco">Ninguém da equipe vê obras ${esc(noEstado(false, o.uf))}</span>` : ""}${btnDet}</div>
       </div>`;
     }
     return `<div class="acoes">${seletorStatus(o)}<div class="linha">${btnDet}</div></div>`;
@@ -861,8 +879,8 @@
   function controleEncaminhar(o) {
     const encs = encDe(o.cno);
     const tirar = encs.map((e) => `<button class="btn discreto" type="button" data-remover="${esc(o.cno)}" data-vendedor="${esc(e.vendedor_id)}">Tirar de ${esc(nomeDe(e.vendedor_id))}</button>`).join("");
-    const opcoes = encs.length ? [] : E.perfis.filter((p) => p.ativo);
-    return `<div class="linha">${opcoes.length ? `<select data-encaminhar="${esc(o.cno)}" aria-label="Encaminhar obra"><option value="">Encaminhar para…</option>${opcoes.map((p) => `<option value="${esc(p.id)}">${esc(p.nome || p.email)}</option>`).join("")}</select>` : ""}${tirar}</div>`;
+    const opcoes = encs.length ? [] : E.perfis.filter((p) => p.ativo && podeVerUF(p, o.uf));
+    return `<div class="linha">${opcoes.length ? `<select data-encaminhar="${esc(o.cno)}" aria-label="Encaminhar obra"><option value="">Encaminhar para…</option>${opcoes.map((p) => `<option value="${esc(p.id)}">${esc(p.nome || p.email)}</option>`).join("")}</select>` : !encs.length ? `<span class="fraco">Ninguém da equipe vê obras ${esc(noEstado(false, o.uf))}</span>` : ""}${tirar}</div>`;
   }
   async function abrirDetalhe(cno, voltar) {
     const o = E.obras.get(cno);
@@ -1186,11 +1204,20 @@
     if (!o.data_inicio) return null;
     return new Date(new Date(o.data_inicio + "T00:00:00").getTime() + o.prazo * 30.44 * DIA * j.ini / 100);
   }
-  const radar = () => [...E.obras.values()].filter((o) => o.recorte);
+  // Insights: quem vê mais de um estado escolhe um (começa pelo que tem mais obras no radar)
+  function ufIns() {
+    if (!E.ufs || E.ufs.length < 2) return null;
+    if (!I.uf || !E.ufs.includes(I.uf)) {
+      const n = {}; E.obras.forEach((o) => { if (o.recorte) n[o.uf] = (n[o.uf] || 0) + 1; });
+      I.uf = [...E.ufs].sort((a, b) => (n[b] || 0) - (n[a] || 0))[0];
+    }
+    return I.uf;
+  }
+  const radar = () => { const u = ufIns(); return [...E.obras.values()].filter((o) => o.recorte && (!u || o.uf === u)); };
 
   function renderInsights() {
     $("conteudo").innerHTML = `
-      <div class="resumo"><div class="modos" role="group" aria-label="Seção dos insights">
+      <div class="resumo">${ufIns() ? `<div class="campo campo-uf"><label for="ins-uf">Estado</label><select id="ins-uf">${E.ufs.map((u) => `<option value="${u}" ${u === ufIns() ? "selected" : ""}>${esc(nomeEstado(u))}</option>`).join("")}</select></div>` : ""}<div class="modos" role="group" aria-label="Seção dos insights">
         <button type="button" data-insights-aba="demanda" aria-pressed="${I.aba === "demanda"}">Demanda prevista</button>
         <button type="button" data-insights-aba="mercado" aria-pressed="${I.aba === "mercado"}">Mercado</button>
         <button type="button" data-insights-aba="mapa" aria-pressed="${I.aba === "mapa"}">Mapa</button>
@@ -1334,6 +1361,7 @@
     return false;
   }
   function mudouInsights(t) {
+    if (t.id === "ins-uf") { I.uf = t.value; I.geo = null; I.d.mun = ""; I.m.cidade = ""; return renderInsights(); }
     const mapaD = { "d-mun": "mun", "d-dest": "dest", "d-area": "area" };
     if (mapaD[t.id]) { I.d[mapaD[t.id]] = t.value; return desenharMatriz(); }
     if (t.id === "m-cidade") { I.m.cidade = t.value; return renderMercado(); }
@@ -1353,7 +1381,7 @@
   async function carregarGeo() {
     if (I.geo) return I.geo;
     const pegar = (u) => fetch(u).then((r) => (r.ok ? r.json() : null)).catch(() => null);
-    const porUF = await Promise.all((E.ufs || []).map(async (uf) => {
+    const porUF = await Promise.all((ufIns() ? [ufIns()] : E.ufs || []).map(async (uf) => {
       const [m, r] = await Promise.all([pegar(`mapas/${uf.toLowerCase()}_municipios.geojson`), pegar(`mapas/${uf.toLowerCase()}_mesorregioes.geojson`)]);
       if (!m || !r) return null;
       m.features.forEach((f) => { f.properties.uf = uf; }); r.features.forEach((f) => { f.properties.uf = uf; });
@@ -1410,7 +1438,7 @@
     I.mapaGrupos = grupos;
     const n = (k) => (grupos.get(k) || []).length;
     const max = Math.max(1, ...[...grupos.values()].map((l) => l.length));
-    let svg = `<svg class="mapa-svg" viewBox="0 0 ${geo.W} ${geo.H.toFixed(0)}" role="img" aria-label="Obras do radar ${mp.modo === "regiao" ? "por mesorregião" : "por município"} ${noEstado()}">`;
+    let svg = `<svg class="mapa-svg" viewBox="0 0 ${geo.W} ${geo.H.toFixed(0)}" role="img" aria-label="Obras do radar ${mp.modo === "regiao" ? "por mesorregião" : "por município"} ${noEstado(false, ufIns())}">`;
     if (mp.modo === "regiao") {
       const passo = (v) => (v ? Math.min(5, Math.floor((v / max) * 6 - 1e-9)) : -1);
       geo.meso.forEach((g) => {
@@ -1529,14 +1557,14 @@
     return out;
   }
   async function dadosMercado() {
-    const kT = I.m.cidade || "*", kC = I.m.grupo || "*";
-    if (!I.cacheTipo.has(kT)) I.cacheTipo.set(kT, await rpcTudo("mercado_por_tipo", { p_desde: MERC_DESDE, p_municipio: I.m.cidade || null }));
+    const u = ufIns(), kT = (u || "") + "|" + (I.m.cidade || "*"), kC = I.m.grupo || "*";
+    if (!I.cacheTipo.has(kT)) I.cacheTipo.set(kT, await rpcTudo("mercado_por_tipo", u ? { p_desde: MERC_DESDE, p_municipio: I.m.cidade || null, p_uf: u } : { p_desde: MERC_DESDE, p_municipio: I.m.cidade || null }));
     if (!I.cacheCid.has(kC)) {
       const tipos = I.m.grupo ? GRUPOS.find((g) => g.id === I.m.grupo).de : [null];
       const partes = await Promise.all(tipos.map((t) => rpcTudo("mercado_por_cidade", { p_desde: MERC_DESDE, p_tipo: t })));
       I.cacheCid.set(kC, partes.flat());
     }
-    return { tipo: I.cacheTipo.get(kT), cid: I.cacheCid.get(kC) };
+    return { tipo: I.cacheTipo.get(kT), cid: u ? I.cacheCid.get(kC).filter((r) => !r.uf || r.uf === u) : I.cacheCid.get(kC) };
   }
   // períodos: chave e rótulo para mês, trimestre ou ano
   function periodoDe(dataIso, gran) {
@@ -1628,7 +1656,7 @@
         </div>
       </section>
       <section class="cartao-viz" id="viz-mercado">
-        <div class="cab-viz"><h2>Obras que começaram ${m.cidade ? "em " + esc(titulo(m.cidade)) : noEstado()}, por tipo</h2>
+        <div class="cab-viz"><h2>Obras que começaram ${m.cidade ? "em " + esc(titulo(m.cidade)) : noEstado(false, ufIns())}, por tipo</h2>
           <p>Todas as obras, de qualquer tamanho e situação, desde 2020, pela data de início. Sem regularizações de obras antigas.</p></div>
         <div class="legenda-viz">${GRUPOS.filter((g) => !m.grupo || g.id === m.grupo).map((g) => `<span><i style="background:${g.cor}"></i>${esc(g.nome)}</span>`).join("")}
           <span class="fraco"><i class="parcial-chave"></i>período incompleto</span></div>
@@ -1760,6 +1788,13 @@
       const cont = {}; obras.forEach((c) => { const s = (acompDe(c, p.id) || {}).status || "nova"; cont[s] = (cont[s] || 0) + 1; });
       const resumo = STATUS.filter(([k]) => cont[k]).map(([k, r]) => `<span class="status" data-s="${k}">${r} ${cont[k]}</span>`).join(" ");
       const euMesmo = p.id === E.eu.id, travado = euMesmo || (p.plataforma && !E.eu.plataforma);
+      const area = E.areaConta || [];
+      const estados = p.plataforma ? `<span class="fraco">Todos os estados da base</span>`
+        : area.length < 2 ? `<span>${esc(area.map(nomeEstado).join(", ") || "—")}</span>`
+        : `<div class="ufs-pessoa" role="group" aria-label="Estados que ${esc(p.nome || p.email)} vê">${area.map((u) => {
+            const on = !p.ufs || p.ufs.includes(u);
+            return `<button type="button" class="chip-uf" data-uf-pessoa="${esc(p.id)}" data-uf="${u}" aria-pressed="${on}" ${travado ? "disabled" : ""} title="${esc(nomeEstado(u))}">${u}</button>`;
+          }).join("")}</div>`;
       const senha = !euMesmo && !p.plataforma && p.papel === "representante" && p.ativo
         ? `<button class="btn discreto" type="button" data-nova-senha="${esc(p.id)}">Nova senha</button>` : `<span style="color:var(--muted)">—</span>`;
       return `<tr>
@@ -1768,17 +1803,29 @@
           <option value="representante" ${p.papel === "representante" ? "selected" : ""}>Representante</option>
           <option value="diretor" ${p.papel === "diretor" ? "selected" : ""}>Diretor</option></select></td>
         <td><label class="toggle"><input type="checkbox" data-ativo="${esc(p.id)}" ${p.ativo ? "checked" : ""} ${travado ? "disabled" : ""}> ativo</label></td>
+        <td>${estados}</td>
         <td class="n">${obras.size}</td>
         <td>${resumo || '<span style="color:var(--muted)">—</span>'}</td>
         <td>${senha}</td>
       </tr>`;
     }).join("");
+    // admin da plataforma: estados da base que a empresa usa
+    const base = E.eu.plataforma ? E.ufs : [];
+    const estadosEmpresa = base.length > 1 ? `
+      <section class="painel estados-empresa" aria-label="Estados da empresa">
+        <div class="linha">
+          <div class="campo"><span class="rotulo">Estados da empresa</span>
+            <div class="ufs-pessoa" role="group" aria-label="Estados da empresa">${base.map((u) => `<button type="button" class="chip-uf" data-uf-empresa="${u}" aria-pressed="${(E.areaConta || []).includes(u)}">${esc(nomeEstado(u))}</button>`).join("")}</div></div>
+          <p class="ajuda-campo">Só você, como admin da plataforma, muda isto. A equipe vê os estados marcados aqui; em cada pessoa você escolhe quais ela vê. Você vê sempre todos os estados da base. Para trazer um estado novo para a base, fale com o suporte.</p>
+        </div>
+      </section>` : "";
     $("conteudo").innerHTML = `
       ${painelEquipe()}
+      ${estadosEmpresa}
       <div class="titulo-acao"><h2 class="titulo-sec">Pessoas e acessos</h2>
         <button class="btn primario" type="button" data-add-pessoa>Adicionar pessoa</button></div>
       <div class="tabela"><table>
-        <thead><tr><th>Pessoa</th><th>Papel</th><th>Acesso</th><th class="n">Obras</th><th>Andamento</th><th>Senha</th></tr></thead>
+        <thead><tr><th>Pessoa</th><th>Papel</th><th>Acesso</th><th>Estados</th><th class="n">Obras</th><th>Andamento</th><th>Senha</th></tr></thead>
         <tbody>${linhas}</tbody></table></div>
       <div class="explica">
         <b>Como dar acesso a alguém</b>
@@ -1788,8 +1835,36 @@
           <li>No primeiro acesso, ela cria a própria senha.</li>
           <li>Se um representante perder a senha, toque em <b>Nova senha</b> na linha dele.</li>
         </ol>
+        ${(E.areaConta || []).length > 1 ? `<p><b>Estados</b>: cada pessoa vê só as obras dos estados marcados na linha dela. Só é possível encaminhar uma obra para quem vê o estado dela.</p>` : ""}
         <p>Desmarcar <b>ativo</b> bloqueia o acesso sem apagar o histórico. <b>Diretor</b> vê todas as obras da área da empresa, encaminha e cuida da equipe; <b>representante</b> vê só as obras encaminhadas a ele. Cada obra fica com uma pessoa só.</p>
       </div>`;
+  }
+  // estados de uma pessoa (todos marcados = todos os estados da empresa, também os que entrarem depois)
+  async function trocarUfPessoa(id, uf) {
+    const p = E.perfis.find((x) => x.id === id), area = E.areaConta || [];
+    if (!p) return;
+    const atual = new Set((p.ufs || area).filter((u) => area.includes(u)));
+    atual.has(uf) ? atual.delete(uf) : atual.add(uf);
+    if (!atual.size) return toast("A pessoa precisa ver pelo menos um estado.");
+    const ufs = area.every((u) => atual.has(u)) ? null : [...atual].sort();
+    await alterarPerfil(id, { ufs });
+    renderEquipe();
+  }
+  // estados da empresa (só o admin da plataforma)
+  async function trocarUfEmpresa(uf) {
+    const area = E.areaConta || [], tem = area.includes(uf);
+    if (tem && area.length === 1) return toast("A empresa precisa ter pelo menos um estado.");
+    if (tem && !confirm(`Tirar ${nomeEstado(uf)} da empresa? A equipe deixa de ver as obras ${doEstado(uf)}. Você continua vendo, como admin da plataforma.`)) return renderEquipe();
+    const r = tem
+      ? await E.sb.from("conta_areas").delete().eq("conta_id", E.eu.conta_id).eq("uf", uf).is("cod_municipio", null).select("uf")
+      : await E.sb.from("conta_areas").insert({ conta_id: E.eu.conta_id, uf }).select("uf");
+    if (r.error || !r.data || !r.data.length) { if (r.error) console.error(r.error); toast("Não foi possível mudar os estados da empresa."); return renderEquipe(); }
+    E.areaConta = tem ? area.filter((u) => u !== uf) : [...area, uf].sort();
+    // quem ficaria sem nenhum estado passa a ver todos os da empresa
+    const sobra = E.perfis.filter((p) => !p.plataforma && p.ufs && !p.ufs.some((u) => E.areaConta.includes(u)));
+    for (const p of sobra) await alterarPerfil(p.id, { ufs: null });
+    toast(tem ? `${nomeEstado(uf)} saiu da empresa.` : `${nomeEstado(uf)} entrou na empresa. Agora escolha quem vê.`);
+    renderEquipe();
   }
   async function alterarPerfil(id, mudanca) {
     const { data, error } = await E.sb.from("perfis").update(mudanca).eq("id", id).select("id");
@@ -2286,6 +2361,7 @@
     if (E.vista === "insights") return mudouInsights(t);
     if (E.vista === "importacao") return mudouImportacao(t);
     if (t.id === "f-salvas") { f.salvas = t.checked; return E.vista === "construtoras" ? aplicarConstrutoras() : aplicar(); }
+    if (t.id === "f-uf") { f.uf = t.value; f.mun = ""; return renderVista(); }
     if (mapa[t.id] && E.vista === "construtoras") { f[mapa[t.id]] = t.value; return aplicarConstrutoras(); }
     if (mapa[t.id]) { f[mapa[t.id]] = t.value; return aplicar(); }
     if (t.dataset.encaminhar && t.value) return encaminhar(t.dataset.encaminhar, t.value);
@@ -2309,6 +2385,8 @@
     const rem = t.closest("[data-remover]"); if (rem) return remover(rem.dataset.remover, rem.dataset.vendedor);
     const cop = t.closest("[data-copiar]"); if (cop) return copiar(cop);
     if (t.closest("[data-add-pessoa]")) return abrirPessoa();
+    const up = t.closest("[data-uf-pessoa]"); if (up && !up.disabled) return trocarUfPessoa(up.dataset.ufPessoa, up.dataset.uf);
+    const ue = t.closest("[data-uf-empresa]"); if (ue) return trocarUfEmpresa(ue.dataset.ufEmpresa);
     const ns = t.closest("[data-nova-senha]"); if (ns) return novaSenha(ns.dataset.novaSenha);
     if (t.id === "mais") return E.vista === "construtoras" ? desenharMaisEmpresas() : desenharMais();
     const modo = t.closest("[data-modo]");

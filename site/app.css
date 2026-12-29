@@ -757,3 +757,13 @@ select[data-papel] { min-width: 172px; }
 [data-nova-senha] { white-space: nowrap; }
 a.btn, a.btn:hover { text-decoration: none; }
 #pessoa-campos .ajuda-campo { font-size: 13px; color: var(--muted); }
+/* estados por pessoa e da empresa */
+.ufs-pessoa { display: flex; gap: 6px; flex-wrap: wrap; }
+.chip-uf { font: inherit; font-size: 13px; font-weight: 700; letter-spacing: .04em; padding: 6px 12px; min-height: 34px; border-radius: 999px;
+  border: 1px solid var(--line); background: var(--surface); color: var(--muted); cursor: pointer; }
+.chip-uf[aria-pressed="true"] { background: var(--navy); border-color: var(--navy); color: var(--creme); }
+.chip-uf:disabled { cursor: default; opacity: .55; }
+.estados-empresa .linha { align-items: center; }
+.estados-empresa .ajuda-campo { flex: 1 1 280px; margin: 0; font-size: 13px; color: var(--muted); }
+.campo-uf { min-width: 170px; }
+.resumo .campo-uf { margin-right: auto; }
