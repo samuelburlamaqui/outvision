@@ -177,7 +177,7 @@
       <div class="campo"><label for="pessoa-papel">Papel</label><select id="pessoa-papel">
         <option value="representante">Representante</option>
         <option value="diretor">Diretor</option></select>
-        <span class="ajuda-campo">Representante vê só as obras encaminhadas a ele. Diretor vê todas as obras da empresa e cuida da equipe.</span></div>
+        <span class="ajuda-campo">Representante vê o radar e atende as obras que pescar ou que o diretor encaminhar a ele. Diretor vê tudo da empresa e cuida da equipe.</span></div>
       <div class="campo" id="pessoa-conta-campo" hidden><label for="pessoa-conta">Empresa</label><select id="pessoa-conta"></select>
         <span class="ajuda-campo">Só o admin da plataforma escolhe a empresa. Quem for de outra empresa não aparece nesta lista de equipe.</span></div>
       <div class="aviso erro" id="pessoa-erro" hidden></div>
@@ -209,6 +209,49 @@
         <button class="btn perigo" type="button" id="marca-excluir" hidden>Excluir marca</button>
         <button class="btn primario" type="button" id="marca-salvar">Salvar</button>
       </div>
+    </div>
+  </form>
+</dialog>
+<dialog class="detalhe" id="dlg-pescar" aria-labelledby="pescar-titulo">
+  <form method="dialog" id="form-pescar" novalidate>
+    <div class="cab-dialog"><h3 id="pescar-titulo">Pescar obra</h3><button class="btn discreto" value="cancelar" type="submit" formnovalidate aria-label="Fechar"><svg class="ico"><use href="#i-fechar"/></svg></button></div>
+    <div class="conteudo" id="pescar-corpo"></div>
+  </form>
+</dialog>
+<dialog class="detalhe" id="dlg-rua" aria-labelledby="rua-titulo">
+  <form method="dialog" id="form-rua" novalidate>
+    <div class="cab-dialog"><h3 id="rua-titulo">Cadastrar obra de rua</h3><button class="btn discreto" value="cancelar" type="submit" formnovalidate aria-label="Fechar"><svg class="ico"><use href="#i-fechar"/></svg></button></div>
+    <div class="conteudo">
+      <p class="fraco" style="margin:0">Obra que você viu na rua e ainda não está no CNO. Ela já fica com você.</p>
+      <div class="campo"><label for="rua-cliente">Cliente (construtora)</label>
+        <div class="linha" style="flex-wrap:nowrap"><select id="rua-cliente" style="flex:1;min-width:0"></select><button class="btn" type="button" data-rua-novo-cliente>+ Novo</button></div></div>
+      <div class="campo"><label for="rua-nome">Nome da obra</label><input id="rua-nome" type="text" maxlength="200" autocomplete="off" placeholder="Ex.: Residencial Jardim das Flores"></div>
+      <div class="linha">
+        <div class="campo"><label for="rua-dest">Tipo de obra</label><select id="rua-dest"></select></div>
+        <div class="campo"><label for="rua-cat">Categoria</label><select id="rua-cat"><option>Obra Nova</option><option>Acréscimo</option><option>Reforma</option></select></div>
+        <div class="campo numero"><label for="rua-area">Área (m²)</label><input id="rua-area" type="text" inputmode="decimal" maxlength="12" autocomplete="off" placeholder="Ex.: 2500"></div>
+      </div>
+      <div class="linha">
+        <div class="campo"><label for="rua-fase">Como a obra está hoje?</label><select id="rua-fase"></select></div>
+        <div class="campo" id="rua-inicio-campo" hidden><label for="rua-inicio">Início da obra</label><input id="rua-inicio" type="date"></div>
+      </div>
+      <span class="ajuda-campo">A fase serve para saber quando cada marca entra na obra, como nas obras do CNO.</span>
+      <fieldset class="campo sem-borda"><legend class="rotulo">Endereço da obra</legend>
+        <div class="linha">
+          <div class="campo cep"><label for="rua-cep">CEP</label><input id="rua-cep" type="text" inputmode="numeric" maxlength="9" autocomplete="off" placeholder="66000-000"></div>
+          <div class="campo largo"><label for="rua-logradouro">Rua / avenida</label><input id="rua-logradouro" type="text" maxlength="200" autocomplete="off"></div>
+          <div class="campo numero"><label for="rua-numero">Número</label><input id="rua-numero" type="text" maxlength="20" autocomplete="off"></div>
+        </div>
+        <div class="linha">
+          <div class="campo"><label for="rua-bairro">Bairro</label><input id="rua-bairro" type="text" maxlength="120" autocomplete="off"></div>
+          <div class="campo"><label for="rua-municipio">Município</label><input id="rua-municipio" type="text" maxlength="120" autocomplete="off"></div>
+          <div class="campo uf"><label for="rua-uf">UF</label><select id="rua-uf"></select></div>
+        </div>
+      </fieldset>
+      <div class="aviso info rua-dup" id="rua-dup" hidden></div>
+      <div class="campo"><label for="rua-obs">Observação</label><textarea id="rua-obs" maxlength="2000" rows="3" placeholder="Ex.: placa da obra com o engenheiro responsável; estrutura no 3º andar."></textarea></div>
+      <div class="aviso erro" id="rua-erro" hidden></div>
+      <div class="acoes-marca"><button class="btn primario" type="button" id="rua-salvar">Salvar obra</button></div>
     </div>
   </form>
 </dialog>

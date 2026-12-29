@@ -122,7 +122,7 @@
 
   // ------------------------------------------------------------ estado
   const E = {
-    sb: null, eu: null, perfis: [], marcas: [], marcasSemBanco: false, clientes: new Map(), cliPorBasico: new Map(), clientesSemBanco: false, obras: new Map(), enc: [], acomp: new Map(), notas: new Map(),
+    sb: null, eu: null, perfis: [], marcas: [], marcasSemBanco: false, clientes: new Map(), cliPorBasico: new Map(), clientesSemBanco: false, cliObra: new Map(), donoBasico: new Map(), pescaSemBanco: false, ruaRaw: new Map(), ruaSemBanco: false, obras: new Map(), enc: [], acomp: new Map(), notas: new Map(),
     vista: "", filtros: {}, lista: [], mostradas: 0, baseNova: null, modo: lerModo(),
     links: new Map(), empresas: new Map(), salvas: new Set(), construtoras: new Map(), temEmpresas: false,
   };
@@ -198,17 +198,18 @@
     const sb = E.sb;
     const [perfis, enc, acomp, notas] = await Promise.all([
       paginar(() => sb.from("perfis").select(PERFIL_COLS).order("nome")),
-      paginar(() => sb.from("encaminhamentos").select("cno,vendedor_id,encaminhado_em").order("cno")),
+      paginar(() => sb.from("encaminhamentos").select("cno,vendedor_id,encaminhado_em,encaminhado_por").order("cno")),
       paginar(() => sb.from("acompanhamento").select("cno,vendedor_id,status,proxima_acao,atualizado_em").order("cno")),
       paginar(() => sb.from("anotacoes").select("cno").order("cno")),
     ]);
     E.perfis = perfis; E.enc = enc;
     await carregarClientes();
+    await carregarLigacoes();
     E.acomp = new Map(acomp.map((a) => [a.cno + "|" + a.vendedor_id, a]));
     E.notas = new Map(); notas.forEach((n) => E.notas.set(n.cno, (E.notas.get(n.cno) || 0) + 1));
 
     let obras;
-    if (ehAdmin()) {
+    {
       try {
         obras = await paginar(() => sb.from("obras_radar").select(COLS).order("cno"));
       } catch (e) { // banco ainda sem a view: mesmo recorte direto na tabela
@@ -217,21 +218,20 @@
       }
       obras.forEach((o) => (o.recorte = true));
       const tem = new Set(obras.map((o) => o.cno));
-      const faltam = [...new Set(enc.map((e) => e.cno))].filter((c) => !tem.has(c));
+      const faltam = [...new Set(enc.map((e) => e.cno))].filter((c) => !tem.has(c) && !c.startsWith("R"));
       for (let i = 0; i < faltam.length; i += 150) {
         const { data, error } = await sb.from("obras").select(COLS).in("cno", faltam.slice(i, i + 150));
         if (error) throw error;
         obras.push(...data);
       }
-    } else {
-      obras = await paginar(() => sb.from("obras").select(COLS).order("cno"));
     }
+    obras.push(...await carregarRua());
     E.obras = new Map(obras.map((o) => [o.cno, calcular(o)]));
     await carregarEmpresas();
     // "Obra Nova" (etiqueta) = obra que entrou na base nos últimos NEWS_DIAS dias, contando só as atualizações
     // feitas depois de NEWS_DESDE (as obras que já estavam na base não recebem a etiqueta)
     const limite = Math.max(NEWS_DESDE, Date.now() - NEWS_DIAS * 86400000);
-    obras.forEach((o) => { const t = new Date(o.primeira_vez_em).getTime(); o.nova = t > limite; });
+    obras.forEach((o) => { const t = new Date(o.primeira_vez_em).getTime(); o.nova = !o.rua && t > limite; });
     // data da última atualização das obras (mostrada no lugar de "fase calculada para hoje")
     try {
       const { data, error } = await sb.rpc("ultima_atualizacao");
@@ -245,11 +245,11 @@
     try {
       const CL = "cno,cnpj,cnpj_basico,papel,qualificacao,ativo";
       const links = [];
-      let fora = [...E.obras.keys()];
-      if (ehAdmin()) {
+      let fora = [...E.obras.keys()].filter((c) => !c.startsWith("R"));
+      {
         try {
           links.push(...await paginar(() => sb.from("obra_empresas_radar").select(CL).order("cno").order("cnpj").order("papel").order("qualificacao")));
-          fora = [...E.obras.values()].filter((o) => !o.recorte).map((o) => o.cno);
+          fora = [...E.obras.values()].filter((o) => !o.recorte && !o.rua).map((o) => o.cno);
         } catch (e) { /* sem a view: busca por blocos */ }
       }
       const partes = await Promise.all(emBlocos(fora, 150).map((b) => sb.from("obra_empresas").select(CL).in("cno", b)));
@@ -423,7 +423,7 @@
   function rota() {
     if (!E.eu) return;
     let v = (location.hash || "").replace("#", "");
-    if (!["todas", "minhas", "construtoras", "clientes", "importacao", "insights", "marcas", "equipe"].includes(v) || (!ehAdmin() && ["todas", "importacao", "insights", "marcas", "equipe"].includes(v))) v = ehAdmin() ? "todas" : "minhas";
+    if (!["todas", "minhas", "construtoras", "clientes", "importacao", "insights", "marcas", "equipe"].includes(v) || (!ehAdmin() && ["importacao", "insights", "marcas", "equipe"].includes(v)) || (!ehAdmin() && v === "todas" && E.pescaSemBanco)) v = ehAdmin() ? "todas" : "minhas";
     E.vista = v;
     if (location.hash.replace("#", "") !== v) history.replaceState(null, "", "#" + v);
     renderAbas();
@@ -433,7 +433,7 @@
   function renderAbas() {
     const minhas = new Set(E.enc.filter((e) => e.vendedor_id === E.eu.id).map((e) => e.cno)).size;
     const abas = [];
-    if (ehAdmin()) abas.push(["todas", "Todas as obras", [...E.obras.values()].filter((o) => o.recorte).length]);
+    if (ehAdmin() || !E.pescaSemBanco) abas.push(["todas", "Todas as obras", [...E.obras.values()].filter((o) => o.recorte).length]);
     abas.push(["minhas", "Minhas obras", minhas]);
     abas.push(["construtoras", "Construtoras", E.construtoras.size]);
     abas.push(["clientes", "Clientes", E.clientes.size]);
@@ -451,8 +451,8 @@
   }
   // título e subtítulo de cada página (os da lista são os do guia da marca)
   const TITULOS = {
-    todas: () => ["Obras no radar", "Obras prontas para prospectar."],
-    minhas: () => ["Minhas obras", "Obras encaminhadas para você, com a etapa e a próxima ação."],
+    todas: (adm) => ["Obras no radar", adm ? "Obras prontas para prospectar." : "Obras prontas para prospectar. Pesque uma obra livre para atendê-la."],
+    minhas: () => ["Minhas obras", "Obras que você está atendendo, com a etapa e a próxima ação."],
     construtoras: () => ["Construtoras", "Empresas responsáveis pelas obras, com as que estão na janela agora."],
     clientes: (adm) => ["Clientes", adm ? "Os clientes da empresa, com contatos e responsável." : "Os seus clientes, com contatos."],
     importacao: () => ["Importação de construtoras", "Em teste: cruze uma planilha de construtoras com as obras ativas de cada CNPJ."],
@@ -530,7 +530,8 @@
     if (E.vista === "insights") return renderInsights();
     if (E.vista === "importacao") return renderImportacao();
     const f = (E.filtros[E.vista] = E.filtros[E.vista] || filtrosPadrao(E.vista));
-    const base = baseDaVista(), multi = E.ufs.length > 1;
+    if (E.vista === "todas" && !ehAdmin() && E.modo === "quadro") E.modo = "lista";
+    const base = baseDaVista(), multi = E.ufs.length > 1, temRua = base.some((o) => o.rua);
     const porUF = {}; if (multi) base.forEach((o) => { porUF[o.uf] = (porUF[o.uf] || 0) + 1; });
     const baseUF = f.uf ? base.filter((o) => o.uf === f.uf) : base;
     const porMun = {}, porDest = {}, ufDoMun = {};
@@ -547,12 +548,14 @@
         <option value="">Todas</option>
         ${vendedores.filter((p) => E.enc.some((e) => e.vendedor_id === p.id)).map((p) => `<option value="${esc(p.id)}" ${f.enc === p.id ? "selected" : ""}>${esc(p.nome || p.email)}</option>`).join("")}
       </select></div>` : E.vista === "todas" ? `
-      <div class="campo"><label for="f-enc">Encaminhamento</label><select id="f-enc">
+      <div class="campo"><label for="f-enc">Atendimento</label><select id="f-enc">
         <option value="">Todas</option>
-        <option value="sem" ${f.enc === "sem" ? "selected" : ""}>Sem representante</option>
-        <option value="com" ${f.enc === "com" ? "selected" : ""}>Com representante</option>
-        ${vendedores.map((p) => `<option value="${esc(p.id)}" ${f.enc === p.id ? "selected" : ""}>Com ${esc(p.nome || p.email)}</option>`).join("")}
+        <option value="sem" ${f.enc === "sem" ? "selected" : ""}>Livres (ninguém atendendo)</option>
+        <option value="com" ${f.enc === "com" ? "selected" : ""}>Em atendimento</option>
+        ${vendedores.map((p) => `<option value="${esc(p.id)}" ${f.enc === p.id ? "selected" : ""}>${p.id === E.eu.id ? "Comigo" : "Com " + esc(p.nome || p.email)}</option>`).join("")}
       </select></div>` : "";
+    const filtroOrigem = temRua ? `<div class="campo"><label for="f-origem">Origem</label><select id="f-origem">
+        <option value="">Todas</option><option value="cno" ${f.origem === "cno" ? "selected" : ""}>Do CNO</option><option value="rua" ${f.origem === "rua" ? "selected" : ""}>Obras de rua</option></select></div>` : "";
     const ordens = E.vista === "todas"
       ? [["prioridade", "Momento de contato"], ["cidade", "Cidade (A–Z)"], ["area", "Maior área"], ["inicio", "Início mais recente"], ["registro", "Cadastro mais recente"], ["entrada", "Entrou na base mais recente"]]
       : [["proxima", "Próxima ação"], ["prioridade", "Momento de contato"], ["cidade", "Cidade (A–Z)"], ["area", "Maior área"], ["atualizado", "Movimentada mais recente"]];
@@ -564,7 +567,7 @@
           <div class="campo"><label for="f-mun">Município</label><select id="f-mun"><option value="">Todos</option>${opt(porMun, f.mun, nomeMun)}</select></div>
           <div class="campo"><label for="f-dest">Tipo de obra</label><select id="f-dest"><option value="">Todos</option>${opt(porDest, f.dest)}</select></div>
           <div class="campo"><label for="f-area">Área mínima</label><select id="f-area">${AREAS.map(([v, r]) => `<option value="${v}" ${String(f.area) === v ? "selected" : ""}>${r}</option>`).join("")}</select></div>
-          ${filtroEnc}
+          ${filtroEnc}${filtroOrigem}
           <div class="campo"><label for="f-ordem">Ordenar por</label><select id="f-ordem">${ordens.map(([k, r]) => `<option value="${k}" ${f.ordem === k ? "selected" : ""}>${r}</option>`).join("")}</select></div>
         </div>
         <div class="linha" style="justify-content:space-between">
@@ -574,11 +577,13 @@
       </section>
       <div class="resumo">
         <span><strong id="qtd">0</strong> <span id="qtd-rot">obras</span> <small class="hoje-rot">${rotAtualizacao()}</small></span>
+        <div class="resumo-acoes">
+        ${E.ruaSemBanco || E.pescaSemBanco ? "" : `<button class="btn" type="button" data-nova-rua>+ Obra de rua</button>`}
         <div class="modos" role="group" aria-label="Forma de ver as obras">
           <button type="button" data-modo="lista" aria-pressed="${E.modo === "lista"}">${ico("lista")}Lista</button>
           <button type="button" data-modo="fichas" aria-pressed="${E.modo === "fichas"}">${ico("fichas")}Fichas</button>
-          <button type="button" data-modo="quadro" aria-pressed="${quadro}">${ico("quadro")}Quadro</button>
-        </div>
+          ${E.vista === "todas" && !ehAdmin() ? "" : `<button type="button" data-modo="quadro" aria-pressed="${quadro}">${ico("quadro")}Quadro</button>`}
+        </div></div>
       </div>
       ${quadro && E.vista === "todas" ? `<p class="dica-quadro">No quadro entram só as obras encaminhadas: um cartão por representante, na etapa em que ela marcou a obra. Cada representante muda a etapa no painel da obra.</p>` : ""}
       <div class="${E.modo === "lista" ? (E.vista === "todas" ? "lista sem-agora" : "lista") : quadro ? "quadro" : "grade"}" id="grade"></div>
@@ -594,6 +599,7 @@
     return baseDaVista().filter((o) => (!q || o.busca.includes(q)) && (!f.uf || o.uf === f.uf) && (!f.mun || o.municipio === f.mun) &&
       (!f.dest || (o.destinacao || "Não informado") === f.dest) && (!f.salvas || deEmpresaSalva(o.cno)) &&
       (!f.area || (o.area || 0) >= Number(f.area)) && (!f.especial || (ESPECIAIS[f.especial] || {}).teste(o)) &&
+      (!f.origem || (f.origem === "rua" ? !!o.rua : !o.rua)) &&
       (!enc || (enc === "sem" ? !encDe(o.cno).length : enc === "com" ? encDe(o.cno).length > 0 : encDe(o.cno).some((e) => e.vendedor_id === enc))));
   }
   // desenha os botões de filtro com as contagens atuais; devolve o teste do botão escolhido
@@ -728,15 +734,16 @@
   function cabecalhoObra(o) {
     const alertas = [];
     if (o.nova) alertas.push(`<span class="novo" title="Entrou na base nos últimos 7 dias">Obra Nova</span>`);
+    if (o.rua) alertas.push(`<span class="tag-rua">Obra de rua</span>`);
     if (o.susp) alertas.push(`<span class="alerta">área provavelmente digitada errada</span>`);
-    if (!o.cnpj) alertas.push(`<span class="alerta">pessoa física</span>`);
+    if (!o.cnpj && !o.rua) alertas.push(`<span class="alerta">pessoa física</span>`);
     if (o.situacao && o.situacao !== "02") alertas.push(`<span class="alerta">situação no CNO: ${esc({ "01": "nula", "03": "suspensa", "14": "paralisada", "15": "encerrada" }[o.situacao] || o.situacao)}</span>`);
     return {
       cidade: `<div class="cidade">${ico("pin")}<div class="lugar"><span class="mun">${esc(o.tMun || titulo(o.municipio))}</span>${o.bairro ? `<span class="bairro">${esc(o.tBairro)}</span>` : ""}</div>
         <div class="area"><b>${o.area ? nf.format(Math.round(o.area)) : "–"}</b><small>m²</small></div></div>`,
       tipos: `<div class="tipos"><span class="tipo">${ico(ICONE[o.destinacao] || "predio")}${esc(o.destinacao || "Tipo não informado")}</span>${o.categoria ? `<span class="cat">${esc(o.categoria)}</span>` : ""}${alertas.join("")}</div>`,
       resp: `<div class="resp">${o.responsavel && o.responsavel !== o.nome ? `<span class="nome">${esc(o.tResp)}</span>` : ""}${o.cnpj ? `<span class="cnpj"><span class="mono">${esc(o.cnpjF)}</span><button type="button" class="copiar" data-copiar="${esc(o.cnpjF)}">Copiar CNPJ</button>${linkCnpja(o.cnpj)}</span>` : ""}<span>${esc(QUALIF[o.qualificacao] || "")}</span></div>`,
-      local: `<div class="local"><span class="end">${esc(o.tEnd)}${o.cep ? " · CEP " + esc(o.cep) : ""}</span><a class="mapa" href="${esc(linkMapa(o))}" target="_blank" rel="noopener">${ico("mapa")}Abrir no mapa</a></div>`,
+      local: `<div class="local"><span class="end">${esc(o.tEnd)}${o.cep ? " · CEP " + esc(/^\d{8}$/.test(o.cep) ? o.cep.slice(0, 5) + "-" + o.cep.slice(5) : o.cep) : ""}</span><a class="mapa" href="${esc(linkMapa(o))}" target="_blank" rel="noopener">${ico("mapa")}Abrir no mapa</a></div>`,
     };
   }
   function seletorStatus(o) {
@@ -751,7 +758,8 @@
   function acoesFicha(o) {
     const n = E.notas.get(o.cno) || 0;
     const btnDet = `<button class="btn" type="button" data-detalhe="${esc(o.cno)}">Detalhes e anotações${n ? ` (${n})` : ""}</button>`;
-    if (E.vista === "todas") {
+    if (E.vista === "todas" && !ehAdmin() && !minha(o.cno)) return `<div class="acoes"><div class="linha">${celulaAtendimento(o)}${btnDet}</div></div>`;
+    if (E.vista === "todas" && ehAdmin()) {
       const encs = encDe(o.cno);
       const opcoes = encs.length ? [] : E.perfis.filter((p) => p.ativo && podeVerUF(p, o.uf));
       const pessoas = encs.map((e) => {
@@ -772,7 +780,7 @@
       <div class="corpo">${h.tipos}
         <div style="display:grid;gap:6px;min-width:0"><h3>${esc(o.tNome)}</h3>${h.resp}</div>
         ${h.local}${blocoTempo(o)}${acoesFicha(o)}
-        <div class="rodape"><span>Início ${dataBR(o.data_inicio)}</span><span>Cadastro ${dataBR(o.data_registro)}</span><span class="mono">CNO ${esc(fmtCno(o.cno))}</span></div>
+        <div class="rodape"><span>Início ${dataBR(o.data_inicio)}</span><span>Cadastro ${dataBR(o.data_registro)}</span><span class="mono">${esc(rotCodigo(o))}</span></div>
       </div></article>`;
   }
   function atualizarFicha(cno) {
@@ -793,25 +801,18 @@
       : `<span>${rot}</span>`;
     return `<div class="cab-lista" aria-hidden="true">
       ${col("Cidade", "cidade")}${col("Obra", "")}${col("Tipo", "")}${col("Área", "area")}${col("Fase", "prioridade")}${E.vista === "todas" ? "" : col("Agora", "")}
-      ${E.vista === "todas" ? col("Representante", "") : col("Andamento", "proxima")}</div>`;
+      ${E.vista === "todas" ? col(ehAdmin() ? "Representante" : "Atendimento", "") : col("Andamento", "proxima")}</div>`;
   }
   function linha(o) {
     const barra = o.pct == null ? "" : `<span class="barra${o.passou ? " passou" : ""}"><i style="width:${Math.min(o.pct, 100).toFixed(0)}%"></i></span>`;
     const agora = o.janelas.length
       ? o.janelas.map((j) => `<span class="mini" style="--c:${j.cor}">${esc(j.curto)}</span>`).join("")
       : o.passou ? `<span class="fraco">passou do prazo</span>` : `<span class="fraco">—</span>`;
-    const avisos = [o.nova ? `<span class="novo" title="Entrou na base nos últimos 7 dias">Obra Nova</span>` : "", !o.cnpj ? `<span class="alerta">pessoa física</span>` : "",
+    const avisos = [o.nova ? `<span class="novo" title="Entrou na base nos últimos 7 dias">Obra Nova</span>` : "", o.rua ? `<span class="tag-rua">Obra de rua</span>` : "", !o.cnpj && !o.rua ? `<span class="alerta">pessoa física</span>` : "",
       o.susp ? `<span class="alerta">área suspeita</span>` : ""].join("");
     let vend;
     if (E.vista === "todas") {
-      const encs = encDe(o.cno);
-      if (encs.length) {
-        vend = encs.map((e) => { const st = (acompDe(o.cno, e.vendedor_id) || {}).status || "nova";
-          return `<span class="quem">${esc(nomeDe(e.vendedor_id))} <span class="status" data-s="${st}">${esc(STATUS_NOME[st])}</span></span>`; }).join("");
-      } else {
-        const opcoes = E.perfis.filter((p) => p.ativo);
-        vend = `<select data-encaminhar="${esc(o.cno)}" aria-label="Encaminhar obra"><option value="">Encaminhar…</option>${opcoes.map((p) => `<option value="${esc(p.id)}">${esc(p.nome || p.email)}</option>`).join("")}</select>`;
-      }
+      vend = celulaAtendimento(o);
     } else {
       const a = acompDe(o.cno, E.eu.id) || {}, st = a.status || "nova";
       vend = `<select data-status-obra="${esc(o.cno)}" aria-label="Andamento">${STATUS.map(([k, r]) => `<option value="${k}" ${k === st ? "selected" : ""}>${r}</option>`).join("")}</select>
@@ -821,7 +822,7 @@
     return `<div class="linha-obra" data-cno="${esc(o.cno)}" tabindex="0" role="button" aria-label="Abrir ${esc(o.tNome)}">
       <div class="c-cidade"><span class="mun">${esc(o.tMun || titulo(o.municipio))}</span><span class="bairro">${esc(o.tBairro)}</span></div>
       <div class="c-obra"><span class="t">${esc(o.tNome)}</span>
-        <span class="s">${o.responsavel && o.responsavel !== o.nome ? esc(o.tResp) + " · " : ""}${esc(o.cnpjF || QUALIF[o.qualificacao] || "")}${n ? ` · ${n} anotaç${n === 1 ? "ão" : "ões"}` : ""}</span>
+        <span class="s">${o.responsavel && o.responsavel !== o.nome ? esc(o.tResp) + (o.cnpjF || QUALIF[o.qualificacao] ? " · " : "") : ""}${esc(o.cnpjF || QUALIF[o.qualificacao] || "")}${n ? ` · ${n} anotaç${n === 1 ? "ão" : "ões"}` : ""}</span>
         ${avisos ? `<span class="avisos">${avisos}</span>` : ""}</div>
       <div class="c-tipo"><span class="tipo">${ico(ICONE[o.destinacao] || "predio")}${esc(TIPO_CURTO[o.destinacao] || o.destinacao || "—")}</span>${o.categoria && o.categoria !== "Obra Nova" ? `<span class="fraco">${esc(o.categoria)}</span>` : ""}</div>
       <div class="c-area"><b>${o.area ? nf.format(Math.round(o.area)) : "–"}</b><small>m²</small></div>
@@ -920,10 +921,11 @@
     const h = cabecalhoObra(o);
     const encs = encDe(cno);
     const andamento = encs.length ? encs.map((e) => {
-      const a = acompDe(cno, e.vendedor_id) || {};
+      const a = acompDe(cno, e.vendedor_id) || {}, ver = ehAdmin() || e.vendedor_id === E.eu.id;
       const st = a.status || "nova";
-      return `<div class="pessoa" style="padding-right:12px">${esc(nomeDe(e.vendedor_id))} <span class="status" data-s="${st}">${esc(STATUS_NOME[st])}</span>${a.proxima_acao ? ` · próxima ação ${dataBR(a.proxima_acao)}` : ""}</div>`;
-    }).join("") : `<p style="margin:0;color:var(--muted)">Ainda não encaminhada.</p>`;
+      return `<div class="pessoa" style="padding-right:12px">${e.vendedor_id === E.eu.id ? "Você" : esc(nomeDe(e.vendedor_id))}${ver ? ` <span class="status" data-s="${st}">${esc(STATUS_NOME[st])}</span>${a.proxima_acao ? ` · próxima ação ${dataBR(a.proxima_acao)}` : ""}` : " está atendendo"}</div>`;
+    }).join("") : `<p style="margin:0;color:var(--muted)">Ninguém da empresa está atendendo esta obra.</p>`;
+    const podeAnotar = ehAdmin() || minha(cno);
     const dlg = $("detalhe");
     dlg.innerHTML = `
       <div class="cab-dialog"><h3>${esc(o.tNome)}</h3><button class="btn discreto" type="button" data-fechar aria-label="Fechar">${ico("fechar")}</button></div>
@@ -933,21 +935,23 @@
       <div class="conteudo">
         ${h.tipos}${h.resp}${h.local}${blocoTempo(o)}
         ${minha(cno) ? `<section><h4>Meu andamento</h4>${(E.vistaDialog = true, seletorStatus(o))}</section>` : ""}
-        <section><h4>Andamento da equipe</h4><div class="atribuidos">${andamento}</div>${ehAdmin() ? controleEncaminhar(o) : ""}</section>
+        <section><h4>Atendimento</h4><div class="atribuidos">${andamento}</div>${ehAdmin() ? controleEncaminhar(o) : blocoPesca(o)}</section>
+        ${blocoClienteObra(o)}
+        ${o.rua && o.ruaDados ? blocoRua(o) : ""}
         ${E.temEmpresas && (E.links.get(cno) || []).length ? `<section><h4>Empresas desta obra</h4><div class="empresas-obra">${empresasDaObra(cno)}</div></section>`
           : o.tVinc ? `<section><h4>Empresas ligadas à obra</h4><p style="margin:0">${esc(o.tVinc)}</p></section>` : ""}
         <section><h4>Anotações</h4>
-          <form id="form-nota" class="notas">
+          ${podeAnotar ? `<form id="form-nota" class="notas">
             <textarea id="nota-texto" placeholder="Ex.: Falei com o engenheiro Carlos, pediu proposta de porcelanato para o hall." maxlength="5000"></textarea>
             <button class="btn primario" type="submit">Salvar anotação</button>
-          </form>
+          </form>` : `<p class="fraco" style="margin:0">As anotações ficam com quem atende a obra.</p>`}
           <div class="notas" id="lista-notas"><p style="margin:0;color:var(--muted)">Carregando anotações…</p></div>
         </section>
-        <div class="rodape"><span>Início ${dataBR(o.data_inicio)}</span><span>Cadastro ${dataBR(o.data_registro)}</span><span class="mono">CNO ${esc(fmtCno(o.cno))}</span></div>
+        <div class="rodape"><span>Início ${dataBR(o.data_inicio)}</span><span>Cadastro ${dataBR(o.data_registro)}</span><span class="mono">${esc(rotCodigo(o))}</span></div>
       </div>`;
     E.vistaDialog = false;
     dlg.dataset.cno = cno;
-    dlg.dataset.basico = "";
+    dlg.dataset.basico = ""; dlg.dataset.cliente = "";
     dlg.dataset.lista = "";
     dlg.dataset.voltar = voltar || "";
     abrirPainel(dlg);
@@ -1818,6 +1822,300 @@
         <tbody>${pessoas.map((x) => `<tr><th scope="row"><button type="button" class="link-cidade" data-eq-quadro="${esc(x.p.id)}">${esc(x.p.nome || x.p.email)}</button></th>${grupos.map(([k, r, t]) => cel(x, k, r, t)).join("")}</tr>`).join("")}</tbody>
       </table></div></section>`;
   }
+  // ------------------------------------------------------------ pescar obra, cliente da obra e obra de rua (B3)
+  const RUA_COLS = "id,cno,nome,destinacao,categoria,area_principal,data_inicio,inicio_estimado,prazo_meses,cep,logradouro,numero,complemento,bairro,municipio,uf,observacao,cno_vinculado,criado_por,criado_em,atualizado_em";
+  const TIPOS_OBRA = ["Residencial unifamiliar", "Residencial multifamiliar", "Comercial salas e lojas", "Galpão industrial", "Casa popular", "Conjunto habitacional popular", "Edifício de Garagens"];
+  // em que ponto do prazo fica cada fase vista na rua (meio da fase); serve para estimar o início da obra
+  const FASES_RUA = [["fundacao", "Início / fundação", 8], ["estrutura", "Estrutura", 30], ["alvenaria", "Alvenaria e instalações", 58], ["acabamento", "Acabamento", 82], ["finalizacao", "Finalização", 100]];
+  // prazo típico em meses (igual ao do banco e da carga do CNO)
+  function duracaoMeses(d, area, cat) {
+    const a = Number(area) || 0;
+    let m = d === "Galpão industrial" ? (a < 2000 ? 6 : a < 10000 ? 9 : 12)
+      : d === "Comercial salas e lojas" ? (a < 2000 ? 10 : a < 5000 ? 14 : a < 15000 ? 20 : 26)
+      : d === "Residencial multifamiliar" ? (a < 2000 ? 14 : a < 5000 ? 20 : a < 15000 ? 28 : 36)
+      : d === "Residencial unifamiliar" ? (a < 2000 ? 12 : 18)
+      : d === "Conjunto habitacional popular" || d === "Casa popular" ? (a < 5000 ? 14 : a < 20000 ? 20 : 26)
+      : d === "Edifício de Garagens" ? (a < 5000 ? 12 : 18) : 12;
+    return m * (cat === "Reforma" ? 0.6 : cat === "Acréscimo" ? 0.8 : 1);
+  }
+  async function carregarLigacoes() {
+    try {
+      const [a, b] = await Promise.all([paginar(() => E.sb.rpc("clientes_das_obras").order("cno")), paginar(() => E.sb.rpc("clientes_com_dono").order("cnpj_basico"))]);
+      E.cliObra = new Map(a.map((x) => [x.cno, x]));
+      E.donoBasico = new Map(b.map((x) => [x.cnpj_basico, x.dono_id]));
+      E.pescaSemBanco = false;
+    } catch (e) {
+      console.warn("pescar ainda não instalado:", e.message || e);
+      E.cliObra = new Map(); E.donoBasico = new Map(); E.pescaSemBanco = true;
+    }
+  }
+  function obraDeRua(r) {
+    const co = E.cliObra.get(r.cno), cli = co && E.clientes.get(co.cliente_id);
+    return { cno: r.cno, nome: r.nome, responsavel: co ? co.cliente_nome : "", cnpj: cli ? cli.cnpj : "", qualificacao: "", situacao: "02",
+      data_inicio: r.data_inicio, data_registro: String(r.criado_em || "").slice(0, 10), municipio: String(r.municipio || "").toUpperCase(),
+      bairro: r.bairro, tipo_logradouro: "", logradouro: r.logradouro, numero: r.numero, complemento: r.complemento, cep: r.cep,
+      area_principal: r.area_principal, destinacao: r.destinacao, destinacoes: r.destinacao, categoria: r.categoria, vinculadas: "",
+      prazo_meses: r.prazo_meses, primeira_vez_em: r.criado_em, uf: r.uf, rua: true, recorte: true, ruaDados: r };
+  }
+  async function carregarRua() {
+    try {
+      const l = await paginar(() => E.sb.from("obras_rua").select(RUA_COLS).is("cno_vinculado", null).order("id"));
+      E.ruaSemBanco = false; E.ruaRaw = new Map(l.map((r) => [r.cno, r]));
+      return l.map(obraDeRua);
+    } catch (e) { E.ruaSemBanco = true; E.ruaRaw = new Map(); return []; }
+  }
+  // depois de pescar, devolver, cadastrar obra de rua ou juntar: busca de novo quem atende e o cliente de cada obra
+  async function recarregarAtendimento() {
+    E.enc = await paginar(() => E.sb.from("encaminhamentos").select("cno,vendedor_id,encaminhado_em,encaminhado_por").order("cno"));
+    await carregarClientes(); await carregarLigacoes();
+    [...E.obras.keys()].filter((k) => k.startsWith("R")).forEach((k) => E.obras.delete(k));
+    (await carregarRua()).forEach((o) => { calcular(o); o.nova = false; E.obras.set(o.cno, o); });
+    const faltam = [...new Set(E.enc.map((e) => e.cno))].filter((c) => !c.startsWith("R") && !E.obras.has(c));
+    for (let i = 0; i < faltam.length; i += 150) {
+      const { data, error } = await E.sb.from("obras").select(COLS).in("cno", faltam.slice(i, i + 150));
+      if (!error) data.forEach((o) => E.obras.set(o.cno, calcular(o)));
+    }
+    renderAbas();
+    if (E.vista === "todas" || E.vista === "minhas") renderVista();
+    if (E.vista === "clientes" && $("grade")) aplicarClientes();
+  }
+  // outra pessoa é responsável por um cliente desta obra? (então a obra fica com ela; o diretor pode encaminhar)
+  function donoDeClienteDaObra(cno) {
+    const co = E.cliObra.get(cno);
+    if (co && co.dono_id !== E.eu.id) return co.dono_id;
+    for (const l of E.links.get(cno) || []) { const d = E.donoBasico.get(l.cnpj_basico); if (d && d !== E.eu.id) return d; }
+    return null;
+  }
+  const rotCodigo = (o) => (o.rua ? "Obra de rua" : "CNO " + fmtCno(o.cno));
+  // o que aparece na coluna de atendimento (lista, fichas)
+  function celulaAtendimento(o) {
+    const encs = encDe(o.cno);
+    if (encs.length) return encs.map((e) => {
+      const meu = e.vendedor_id === E.eu.id, ver = ehAdmin() || meu, st = (acompDe(o.cno, e.vendedor_id) || {}).status || "nova";
+      return `<span class="quem">${meu && !ehAdmin() ? "Você" : esc(nomeDe(e.vendedor_id))}${ver ? ` <span class="status" data-s="${st}">${esc(STATUS_NOME[st])}</span>` : ""}</span>`;
+    }).join("");
+    if (ehAdmin()) {
+      const opcoes = E.perfis.filter((p) => p.ativo && podeVerUF(p, o.uf));
+      return `<select data-encaminhar="${esc(o.cno)}" aria-label="Encaminhar obra"><option value="">Encaminhar…</option>${opcoes.map((p) => `<option value="${esc(p.id)}">${esc(p.nome || p.email)}</option>`).join("")}</select>`;
+    }
+    if (E.pescaSemBanco) return `<span class="fraco">—</span>`;
+    const d = donoDeClienteDaObra(o.cno);
+    if (d) return `<span class="fraco">cliente de ${esc(nomeDe(d))}</span>`;
+    return `<button class="btn pescar" type="button" data-pescar="${esc(o.cno)}">Pescar</button>`;
+  }
+  function blocoPesca(o) {
+    if (E.pescaSemBanco) return "";
+    const e = encDe(o.cno)[0];
+    if (e) return e.vendedor_id === E.eu.id && e.encaminhado_por === E.eu.id
+      ? `<div class="linha"><button class="btn discreto" type="button" data-devolver="${esc(o.cno)}">Devolver ao radar</button></div>` : "";
+    const d = donoDeClienteDaObra(o.cno);
+    if (d) return `<p class="aviso info" style="margin:0">Esta obra é de um cliente de <b>${esc(nomeDe(d))}</b>. Para atendê-la, fale com o diretor.</p>`;
+    return `<div class="linha"><button class="btn primario" type="button" data-pescar="${esc(o.cno)}">Pescar obra</button>
+      <span class="fraco">A obra fica com você: ninguém mais da empresa a pesca.</span></div>`;
+  }
+  function blocoClienteObra(o) {
+    if (E.pescaSemBanco) return "";
+    const co = E.cliObra.get(o.cno), cli = co && E.clientes.get(co.cliente_id), pode = ehAdmin() || minha(o.cno);
+    return `<section><h4>Cliente da obra</h4>
+      ${co ? `<div class="cli-obra"><span><b>${esc(co.cliente_nome)}</b>${co.dono_id !== E.eu.id ? ` <span class="fraco">· responsável: ${esc(nomeDe(co.dono_id))}</span>` : ""}</span>
+        ${cli ? `<button class="btn discreto" type="button" data-abrir-cliente="${cli.id}">Abrir cliente</button>` : ""}</div>`
+        : `<p class="fraco" style="margin:0">Sem cliente definido.</p>`}
+      ${pode ? `<div class="linha"><button class="btn" type="button" data-cliente-obra="${esc(o.cno)}">${co ? "Trocar cliente" : "Definir cliente"}</button></div>` : ""}</section>`;
+  }
+  // obras do CNO que podem ser esta obra de rua: mesma construtora (cliente), mesmo município, ninguém mais atendendo
+  function candidatosCno(o) {
+    const co = E.cliObra.get(o.cno), cli = co && E.clientes.get(co.cliente_id);
+    if (!cli) return [];
+    const b = cli.cnpj.slice(0, 8), mun = sem(o.municipio);
+    return [...E.obras.values()].filter((x) => !x.rua && sem(x.municipio) === mun && (E.links.get(x.cno) || []).some((l) => l.cnpj_basico === b)
+      && encDe(x.cno).every((e) => e.vendedor_id === E.eu.id)).sort((a, z) => String(z.data_registro).localeCompare(String(a.data_registro))).slice(0, 6);
+  }
+  function blocoRua(o) {
+    const r = o.ruaDados, pode = ehAdmin() || minha(o.cno), apaga = ehAdmin() || (r.criado_por === E.eu.id && minha(o.cno));
+    const cand = pode ? candidatosCno(o) : [];
+    return `<section><h4>Obra de rua</h4>
+      <p class="fraco" style="margin:0">Cadastrada${r.criado_por ? ` por ${esc(nomeDe(r.criado_por))}` : ""} em ${new Date(r.criado_em).toLocaleDateString("pt-BR")}.${r.inicio_estimado ? " O início foi estimado pela fase vista na obra." : ""} Ainda não está no CNO.</p>
+      ${r.observacao ? `<p style="margin:0;white-space:pre-wrap">${esc(r.observacao)}</p>` : ""}
+      ${pode || apaga ? `<div class="linha">${pode ? `<button class="btn" type="button" data-editar-rua="${esc(o.cno)}">Editar obra</button>` : ""}${apaga ? `<button class="btn perigo" type="button" data-apagar-rua="${esc(o.cno)}">Apagar</button>` : ""}</div>` : ""}
+      ${pode ? (cand.length ? `<div class="juntar"><b>Esta obra apareceu no CNO?</b><span class="fraco">Obras do CNO deste cliente em ${esc(titulo(o.municipio))}. Ao juntar, o atendimento, as etapas e as anotações passam para a obra do CNO.</span>
+          ${cand.map((x) => `<div class="cand"><span><b>${esc(x.tNome)}</b><small>${x.area ? nf.format(Math.round(x.area)) + " m² · " : ""}${esc(x.destinacao || "")} · cadastro ${dataBR(x.data_registro)}</small></span>
+            <button class="btn" type="button" data-juntar="${esc(o.cno)}" data-com="${esc(x.cno)}">É esta</button></div>`).join("")}</div>`
+        : `<p class="fraco" style="margin:0;font-size:13px">Quando esta obra aparecer no CNO, ela vai ser sugerida aqui para juntar.</p>`) : ""}
+    </section>`;
+  }
+  const msgBanco = (e, padrao) => (e && e.code === "P0001" && e.message) || (e && (e.code === "42501" || /permission/i.test(e.message || "")) ? "Você não tem permissão para isso." : padrao || "Não foi possível salvar. Tente de novo.");
+  // ---- escolher o cliente (para pescar ou para trocar o cliente da obra)
+  let pescarCtx = null, cliDepois = null;
+  function empresasParaCliente(o) {
+    const porRaiz = new Map();
+    (E.links.get(o.cno) || []).forEach((l) => { const x = porRaiz.get(l.cnpj_basico) || { basico: l.cnpj_basico, cnpj: "", papeis: new Set(), resp: false }; x.papeis.add(papelDe(l)); if (cnpjValido(limparCnpj(l.cnpj))) x.cnpj = x.cnpj || limparCnpj(l.cnpj); if (l.papel === "responsavel") x.resp = true; porRaiz.set(l.cnpj_basico, x); });
+    return [...porRaiz.values()].sort((a, b) => b.resp - a.resp).map((x) => {
+      const c = E.construtoras.get(x.basico), e = E.empresas.get(x.basico) || {};
+      const bruto = c ? c.nome : e.nome ? titulo(e.nome) : "", nome = bruto && !/^CNPJ /i.test(bruto) ? bruto : "";
+      const cli = (E.cliPorBasico.get(x.basico) || []).find((k) => ehAdmin() || k.dono_id === E.eu.id);
+      const dono = !cli && E.donoBasico.get(x.basico);
+      return { ...x, nome, cli, dono: dono && dono !== E.eu.id ? dono : null, cnpj: x.cnpj || cnpjDaConstrutora(x.basico) };
+    });
+  }
+  function abrirPescar(cno, modo, marcar) {
+    const o = E.obras.get(cno); if (!o) return;
+    pescarCtx = { cno, modo };
+    const meus = [...E.clientes.values()].filter((c) => ehAdmin() || c.dono_id === E.eu.id).sort((a, b) => a.nomeVer.localeCompare(b.nomeVer, "pt-BR"));
+    const emps = o.rua ? [] : empresasParaCliente(o), atual = E.cliObra.get(cno);
+    const escolhido = Number(marcar) || (atual && meus.some((c) => c.id === atual.cliente_id) ? atual.cliente_id : ((emps.find((x) => x.cli) || {}).cli || {}).id) || 0;
+    const naLista = new Set(emps.filter((x) => x.cli).map((x) => x.cli.id));
+    $("pescar-titulo").textContent = modo === "pescar" ? "Pescar obra" : "Cliente da obra";
+    $("pescar-corpo").innerHTML = `
+      <p style="margin:0"><b>${esc(o.tNome)}</b> <span class="fraco">· ${esc(o.tMun || titulo(o.municipio))}</span></p>
+      ${modo === "pescar" ? `<p class="fraco" style="margin:0">Escolha o cliente desta obra. A obra fica com você, e ninguém mais da empresa pode pescá-la.</p>` : ""}
+      ${emps.length ? `<fieldset class="campo sem-borda"><legend class="rotulo">Empresas desta obra no CNO</legend><div class="opcoes-cli">
+        ${emps.map((x) => x.cli
+          ? `<label class="opcao-cli"><input type="radio" name="pescar-cli" value="${x.cli.id}" ${x.cli.id === escolhido ? "checked" : ""}><span><b>${esc(x.cli.nomeVer)}</b><small>${esc([...x.papeis].join(" · "))} · já é cliente${ehAdmin() && x.cli.dono_id !== E.eu.id ? ` de ${esc(nomeDe(x.cli.dono_id))}` : ""}</small></span></label>`
+          : x.dono ? `<div class="opcao-cli off"><span><b>${esc(x.nome || fmtCnpj(x.cnpj))}</b><small>${esc([...x.papeis].join(" · "))} · cliente de ${esc(nomeDe(x.dono))}</small></span></div>`
+          : `<div class="opcao-cli"><span><b>${esc(x.nome || fmtCnpj(x.cnpj))}</b><small>${esc([...x.papeis].join(" · "))}${x.cnpj ? " · " + esc(fmtCnpj(x.cnpj)) : ""} · ainda não é cliente</small></span>
+              ${x.cnpj ? `<button class="btn" type="button" data-pescar-cadastrar="${esc(x.cnpj)}" data-nome="${esc(x.nome)}">Cadastrar como cliente</button>` : ""}</div>`).join("")}
+      </div></fieldset>` : ""}
+      <div class="campo"><label for="pescar-outro">${emps.length ? "Ou outro cliente seu" : "Cliente"}</label><select id="pescar-outro"><option value="">—</option>
+        ${meus.filter((c) => !naLista.has(c.id)).map((c) => `<option value="${c.id}" ${c.id === escolhido ? "selected" : ""}>${esc(c.nomeVer)} · ${esc(fmtCnpj(c.cnpj))}</option>`).join("")}</select></div>
+      <button class="btn discreto add-contato" type="button" data-pescar-novo>+ Cadastrar outro cliente</button>
+      <div class="aviso erro" id="pescar-erro" hidden></div>
+      <div class="acoes-marca"><button class="btn primario" type="button" id="pescar-ok">${modo === "pescar" ? "Pescar obra" : "Salvar cliente da obra"}</button></div>`;
+    const d = $("dlg-pescar"); if (!d.open) d.showModal();
+  }
+  async function confirmarPescar() {
+    const { cno, modo } = pescarCtx || {}, r = document.querySelector('input[name="pescar-cli"]:checked');
+    const id = Number((r && r.value) || $("pescar-outro").value);
+    const erro = (t) => { $("pescar-erro").textContent = t; $("pescar-erro").hidden = false; };
+    if (!id) return erro("Escolha o cliente desta obra.");
+    const btn = $("pescar-ok"); btn.disabled = true;
+    const { error } = await E.sb.rpc(modo === "pescar" ? "pescar_obra" : "definir_cliente_obra", { p_cno: cno, p_cliente_id: id });
+    btn.disabled = false;
+    if (error) { if (error.code !== "P0001") console.error(error); return erro(msgBanco(error)); }
+    $("dlg-pescar").close();
+    await recarregarAtendimento();
+    toast(modo === "pescar" ? "Obra pescada. Ela está em Minhas obras." : "Cliente da obra salvo.");
+    if (modo === "pescar" || ($("detalhe").open && $("detalhe").dataset.cno === cno)) abrirDetalhe(cno);
+  }
+  async function devolverObra(cno) {
+    if (!confirm("Devolver esta obra ao radar? Ela fica livre para outra pessoa da empresa pescar.")) return;
+    const { data, error } = await E.sb.from("encaminhamentos").delete().eq("cno", cno).eq("vendedor_id", E.eu.id).select("cno");
+    if (error || !data || !data.length) { if (error) console.error(error); return toast("Não foi possível devolver. Só a obra que você pescou pode ser devolvida; as encaminhadas, o diretor tira."); }
+    await recarregarAtendimento();
+    toast("Obra devolvida ao radar.");
+    abrirDetalhe(cno);
+  }
+  // ---- obra de rua: cadastro e edição
+  let ruaEditando = null;
+  function abrirRua(cno) {
+    const r = cno ? E.ruaRaw.get(cno) : null, co = r && E.cliObra.get(r.cno);
+    ruaEditando = r;
+    $("rua-titulo").textContent = r ? "Editar obra de rua" : "Cadastrar obra de rua";
+    preencherClientesRua(co ? co.cliente_id : 0);
+    $("rua-nome").value = r ? r.nome : "";
+    $("rua-dest").innerHTML = `<option value="">Não sei</option>${TIPOS_OBRA.map((t) => `<option value="${esc(t)}" ${r && r.destinacao === t ? "selected" : ""}>${esc(t)}</option>`).join("")}`;
+    $("rua-cat").value = r ? r.categoria : "Obra Nova";
+    $("rua-area").value = r && r.area_principal ? String(Number(r.area_principal)).replace(".", ",") : "";
+    $("rua-fase").innerHTML = `<option value="">Escolha…</option>${FASES_RUA.map(([k, n]) => `<option value="${k}">${esc(n)}</option>`).join("")}<option value="data">Sei a data de início</option>`;
+    $("rua-fase").value = r ? (r.data_inicio ? "data" : "") : "";
+    $("rua-inicio").value = r && r.data_inicio ? r.data_inicio : ""; $("rua-inicio-campo").hidden = !(r && r.data_inicio);
+    $("rua-cep").value = r && r.cep ? r.cep.slice(0, 5) + "-" + r.cep.slice(5) : "";
+    ["logradouro", "numero", "bairro"].forEach((k) => ($("rua-" + k).value = (r && r[k]) || ""));
+    $("rua-municipio").value = r ? titulo(r.municipio) : "";
+    $("rua-uf").innerHTML = E.ufs.map((u) => `<option value="${u}">${u}</option>`).join(""); $("rua-uf").value = r ? r.uf : umEstado() || E.ufs[0] || "";
+    $("rua-obs").value = r && r.observacao ? r.observacao : "";
+    $("rua-erro").hidden = true; ultimoCepRua = "";
+    avisoRepetida();
+    $("dlg-rua").showModal(); $("dlg-rua").scrollTop = 0;
+  }
+  function preencherClientesRua(marcar) {
+    const meus = [...E.clientes.values()].filter((c) => ehAdmin() || c.dono_id === E.eu.id).sort((a, b) => a.nomeVer.localeCompare(b.nomeVer, "pt-BR"));
+    const atual = Number(marcar || $("rua-cliente").value) || 0;
+    $("rua-cliente").innerHTML = `<option value="">Escolha o cliente…</option>${meus.map((c) => `<option value="${c.id}" ${c.id === atual ? "selected" : ""}>${esc(c.nomeVer)} · ${esc(fmtCnpj(c.cnpj))}</option>`).join("")}`;
+  }
+  // a construtora já tem obra no CNO neste município? então talvez seja melhor pescar a obra do CNO
+  function avisoRepetida() {
+    const cli = E.clientes.get(Number($("rua-cliente").value)), mun = sem($("rua-municipio").value.trim()), box = $("rua-dup");
+    const lst = cli && mun ? [...E.obras.values()].filter((x) => !x.rua && sem(x.municipio) === mun && (E.links.get(x.cno) || []).some((l) => l.cnpj_basico === cli.cnpj.slice(0, 8))).slice(0, 5) : [];
+    box.hidden = !lst.length || !!ruaEditando;
+    box.innerHTML = lst.length ? `<b>Esta construtora já tem ${lst.length === 5 ? "5 ou mais obras" : lst.length === 1 ? "1 obra" : lst.length + " obras"} no CNO em ${esc(titulo($("rua-municipio").value.trim().toUpperCase()))}.</b>
+      <span>Se for uma delas, abra e pesque a obra do CNO em vez de cadastrar:</span>
+      ${lst.map((x) => `<button type="button" class="link" data-abrir-do-rua="${esc(x.cno)}">${esc(x.tNome)}${x.area ? " · " + nf.format(Math.round(x.area)) + " m²" : ""}</button>`).join("")}` : "";
+  }
+  let ultimoCepRua = "";
+  async function buscarCepRua() {
+    const cep = soDigitos($("rua-cep").value);
+    if (cep.length !== 8 || cep === ultimoCepRua) return;
+    ultimoCepRua = cep;
+    try {
+      const ctl = new AbortController(), t = setTimeout(() => ctl.abort(), 6000);
+      const d = await (await fetch(`https://viacep.com.br/ws/${cep}/json/`, { signal: ctl.signal })).json(); clearTimeout(t);
+      if (!d || d.erro) return;
+      const pode = (id, v) => { if (v && !$(id).value.trim()) $(id).value = v; };
+      pode("rua-logradouro", d.logradouro); pode("rua-bairro", d.bairro); pode("rua-municipio", d.localidade);
+      if (d.uf && E.ufs.includes(d.uf)) $("rua-uf").value = d.uf;
+      avisoRepetida();
+    } catch (e) { /* preenche à mão */ }
+  }
+  function lerRua() {
+    const v = (id) => $(id).value.trim().replace(/\s+/g, " ");
+    const area = Number(v("rua-area").replace(/\./g, "").replace(",", ".")) || null;
+    const dest = $("rua-dest").value || null, cat = $("rua-cat").value, fase = $("rua-fase").value;
+    let inicio = null, estimado = false;
+    if (fase === "data") inicio = $("rua-inicio").value || null;
+    else if (fase) {
+      const pct = FASES_RUA.find((f) => f[0] === fase)[2], meses = (pct * duracaoMeses(dest, area, cat)) / 100;
+      inicio = new Date(HOJE.getTime() - meses * 30.44 * 86400000).toISOString().slice(0, 10); estimado = true;
+    }
+    return { cliente_id: Number($("rua-cliente").value) || null, nome: v("rua-nome"), destinacao: dest, categoria: cat, area_principal: area,
+      data_inicio: inicio, inicio_estimado: estimado, cep: soDigitos($("rua-cep").value) || null, logradouro: v("rua-logradouro") || null,
+      numero: v("rua-numero") || null, bairro: v("rua-bairro") || null, municipio: v("rua-municipio"), uf: $("rua-uf").value,
+      observacao: $("rua-obs").value.trim() || null, _fase: fase };
+  }
+  function problemaRua(p) {
+    if (!p.cliente_id) return "Escolha o cliente (a construtora) desta obra.";
+    if (p.nome.length < 2) return "Escreva o nome da obra.";
+    if (p.municipio.length < 2) return "Escreva o município.";
+    if (!p.uf) return "Escolha o estado.";
+    if (!p._fase) return "Diga em que fase a obra está hoje (ou a data de início).";
+    if (p._fase === "data" && !p.data_inicio) return "Escolha a data de início.";
+    if (p.area_principal != null && (p.area_principal <= 0 || p.area_principal >= 10000000)) return "Confira a área.";
+    if (p.cep && p.cep.length !== 8) return "O CEP tem 8 números.";
+    return "";
+  }
+  async function salvarRua() {
+    const p = lerRua(), prob = problemaRua(p);
+    const erro = (t) => { $("rua-erro").textContent = t; $("rua-erro").hidden = false; $("rua-erro").scrollIntoView({ block: "nearest" }); };
+    if (prob) return erro(prob);
+    delete p._fase;
+    const btn = $("rua-salvar"); btn.disabled = true;
+    const { data, error } = await E.sb.rpc("salvar_obra_rua", { p_id: ruaEditando ? ruaEditando.id : null, p });
+    btn.disabled = false;
+    if (error) { if (error.code !== "P0001") console.error(error); return erro(msgBanco(error, "Não foi possível salvar a obra. Tente de novo.")); }
+    const cno = typeof data === "string" ? data : Array.isArray(data) ? (data[0] && (data[0].salvar_obra_rua || data[0])) : data;
+    $("dlg-rua").close();
+    await recarregarAtendimento();
+    toast(ruaEditando ? "Obra atualizada." : "Obra de rua cadastrada. Ela está em Minhas obras.");
+    if (cno && E.obras.has(cno)) abrirDetalhe(cno);
+  }
+  async function apagarRua(cno) {
+    const o = E.obras.get(cno); if (!o) return;
+    if (!confirm(`Apagar a obra de rua "${o.tNome}"? As etapas e anotações dela também são apagadas.`)) return;
+    const { data, error } = await E.sb.from("obras_rua").delete().eq("cno", cno).select("id");
+    if (error || !data || !data.length) { if (error) console.error(error); return toast("Não foi possível apagar esta obra."); }
+    $("detalhe").close();
+    await recarregarAtendimento();
+    toast("Obra de rua apagada.");
+  }
+  async function juntarRua(rua, cno) {
+    const a = E.obras.get(rua), b = E.obras.get(cno); if (!a || !b) return;
+    if (!confirm(`Juntar "${a.tNome}" com a obra do CNO "${b.tNome}"? O atendimento, as etapas, as anotações e o cliente passam para a obra do CNO.`)) return;
+    const { error } = await E.sb.rpc("juntar_obra_rua", { p_rua: rua, p_cno: cno });
+    if (error) { if (error.code !== "P0001") console.error(error); return toast(msgBanco(error, "Não foi possível juntar.")); }
+    await recarregarAtendimento();
+    toast("Pronto: a obra agora é a do CNO.");
+    abrirDetalhe(cno);
+  }
+
   // ------------------------------------------------------------ clientes (B2)
   const TIPOS_CLIENTE = [["construtora", "Construtora"], ["clinica", "Clínica"], ["cliente_final", "Cliente final"], ["outro", "Outros"]];
   const nomeTipo = (t) => (TIPOS_CLIENTE.find((x) => x[0] === t) || [t, t])[1];
@@ -1849,7 +2147,11 @@
         ...c.contatos.flatMap((k) => [k.nome, k.cargo, k.email, k.telefone])].join(" "));
     });
   }
-  const obrasDoCliente = (c) => { const k = E.construtoras.get(c.cnpj.slice(0, 8)); return k ? k.lista : []; };
+  function obrasDoCliente(c) {
+    const k = E.construtoras.get(c.cnpj.slice(0, 8)), m = new Map((k ? k.lista : []).map((o) => [o.cno, o]));
+    E.cliObra.forEach((x, cno) => { if (x.cliente_id === c.id && E.obras.has(cno)) m.set(cno, E.obras.get(cno)); });
+    return [...m.values()];
+  }
   const soDigitos = (s) => String(s || "").replace(/\D/g, "");
   const linkWhats = (tel) => { let d = soDigitos(tel); if (d.length < 10) return ""; if (d.length <= 11) d = "55" + d; return `https://wa.me/${d}`; };
   function enderecoCliente(c) {
@@ -2055,6 +2357,7 @@
   function erroCliente(e) {
     const m = (e && e.message) || "";
     if (e && e.code === "23505") return "Esse CNPJ já é cliente da empresa.";
+    if (e && e.code === "23503") return "Este cliente tem obras ligadas a ele. Troque o cliente dessas obras antes de excluir.";
     if (/respons/i.test(m)) return "O responsável precisa ser uma pessoa ativa da empresa.";
     if (/cnpj/i.test(m)) return "Confira o CNPJ.";
     if (e && (e.code === "42501" || /security|permission/i.test(m))) return "Você não pode mudar este cliente.";
@@ -2090,6 +2393,7 @@
       if (falhou) { console.error(falhou.error); toast("Cliente salvo, mas algum contato não foi salvo. Confira."); }
       else toast(antes ? "Cliente atualizado." : "Cliente cadastrado.");
       if (E.vista === "clientes") aplicarClientes();
+      if (cliDepois) { const f = cliDepois; cliDepois = null; await carregarLigacoes(); return f(id); }
       abrirCliente(id);
     } catch (e) { console.error(e); erro(erroCliente(e)); } finally { btn.disabled = false; }
   }
@@ -2430,6 +2734,36 @@
   $("pessoa-criar").addEventListener("click", criarPessoa);
   $("marca-salvar").addEventListener("click", salvarMarca);
   $("cli-salvar").addEventListener("click", salvarCliente);
+  $("dlg-cliente").addEventListener("close", () => { if (cliDepois) { const f = cliDepois; cliDepois = null; f(null); } });
+  $("dlg-pescar").addEventListener("click", (ev) => {
+    if (ev.target.closest("#pescar-ok")) return confirmarPescar();
+    const cad = ev.target.closest("[data-pescar-cadastrar]"), novo = ev.target.closest("[data-pescar-novo]");
+    if (cad || novo) {
+      const { cno, modo } = pescarCtx;
+      cliDepois = (id) => abrirPescar(cno, modo, id);
+      return abrirFormCliente(null, cad ? { cnpj: cad.dataset.pescarCadastrar, razao_social: cad.dataset.nome || "", tipo: "construtora" } : null);
+    }
+  });
+  $("dlg-pescar").addEventListener("change", (ev) => {
+    if (ev.target.name === "pescar-cli") $("pescar-outro").value = "";
+    if (ev.target.id === "pescar-outro" && ev.target.value) document.querySelectorAll('input[name="pescar-cli"]').forEach((r) => (r.checked = false));
+    $("pescar-erro").hidden = true;
+  });
+  $("rua-salvar").addEventListener("click", salvarRua);
+  $("form-rua").addEventListener("keydown", (ev) => { if (ev.key === "Enter" && ev.target.matches("input")) ev.preventDefault(); });
+  $("form-rua").addEventListener("input", (ev) => {
+    $("rua-erro").hidden = true;
+    if (ev.target.id === "rua-cep") setTimeout(buscarCepRua, 200);
+    if (ev.target.id === "rua-municipio") avisoRepetida();
+  });
+  $("form-rua").addEventListener("change", (ev) => {
+    if (ev.target.id === "rua-fase") { $("rua-inicio-campo").hidden = ev.target.value !== "data"; }
+    if (ev.target.id === "rua-cliente") avisoRepetida();
+  });
+  $("form-rua").addEventListener("click", (ev) => {
+    if (ev.target.closest("[data-rua-novo-cliente]")) { cliDepois = (id) => { preencherClientesRua(id); avisoRepetida(); }; return abrirFormCliente(null); }
+    const ab = ev.target.closest("[data-abrir-do-rua]"); if (ab) { $("dlg-rua").close(); return abrirDetalhe(ab.dataset.abrirDoRua); }
+  });
   $("cli-cnpj").addEventListener("input", () => { clearTimeout(tCnpj); tCnpj = setTimeout(conferirCnpj, 250); });
   $("cli-cep").addEventListener("input", () => { clearTimeout(tCnpj); setTimeout(buscarCep, 200); });
   $("form-cliente").addEventListener("input", (ev) => { if (ev.target.id !== "cli-cnpj") $("cli-erro").hidden = true; });
@@ -2848,7 +3182,7 @@
   });
   conteudo.addEventListener("change", (ev) => {
     const t = ev.target, f = E.filtros[E.vista];
-    const mapa = { "f-mun": "mun", "f-dest": "dest", "f-enc": "enc", "f-ordem": "ordem", "f-papel": "papel", "f-area": "area" };
+    const mapa = { "f-mun": "mun", "f-dest": "dest", "f-enc": "enc", "f-ordem": "ordem", "f-papel": "papel", "f-area": "area", "f-origem": "origem" };
     if (E.vista === "insights") return mudouInsights(t);
     if (E.vista === "importacao") return mudouImportacao(t);
     if (E.vista === "clientes") { const fc = filtrosClientes(), k = { "c-tipo": "tipo", "c-dono": "dono", "c-ordem": "ordem" }[t.id]; if (k) { fc[k] = t.value; aplicarClientes(); } return; }
@@ -2890,6 +3224,8 @@
     if (modo) { E.modo = modo.dataset.modo; gravarModo(E.modo); return renderVista(); }
     const ord = t.closest("[data-ordenar]");
     if (ord) { E.filtros[E.vista].ordem = ord.dataset.ordenar; const s = $("f-ordem"); if (s) s.value = ord.dataset.ordenar; return E.vista === "construtoras" ? aplicarConstrutoras() : aplicar(); }
+    const pe = t.closest("[data-pescar]"); if (pe) return abrirPescar(pe.dataset.pescar, "pescar");
+    if (t.closest("[data-nova-rua]")) return abrirRua(null);
     const lin = t.closest(".linha-obra");
     if (lin && !t.closest("select, button, a, input, label")) return abrirDetalhe(lin.dataset.cno);
     const card = t.closest(".card-q"); if (card) return abrirDetalhe(card.dataset.cno);
@@ -2920,6 +3256,12 @@
     if (ev.target.closest("[data-voltar-lista]") && I.ultimaLista) { const l = I.ultimaLista; return abrirListaObras(l.titulo, l.sub, l.obras, l.dataDe); }
     const es = ev.target.closest("[data-estrela]"); if (es) return alternarSalva(es.dataset.estrela);
     const ac = ev.target.closest("[data-abrir-cliente]"); if (ac) return abrirCliente(ac.dataset.abrirCliente);
+    const pe = ev.target.closest("[data-pescar]"); if (pe) return abrirPescar(pe.dataset.pescar, "pescar");
+    const co = ev.target.closest("[data-cliente-obra]"); if (co) return abrirPescar(co.dataset.clienteObra, "cliente");
+    const dv = ev.target.closest("[data-devolver]"); if (dv) return devolverObra(dv.dataset.devolver);
+    const er = ev.target.closest("[data-editar-rua]"); if (er) return abrirRua(er.dataset.editarRua);
+    const xr = ev.target.closest("[data-apagar-rua]"); if (xr) return apagarRua(xr.dataset.apagarRua);
+    const jr = ev.target.closest("[data-juntar]"); if (jr) return juntarRua(jr.dataset.juntar, jr.dataset.com);
     const nc = ev.target.closest("[data-novo-cliente]");
     if (nc) return abrirFormCliente(null, { cnpj: cnpjDaConstrutora(nc.dataset.novoCliente), razao_social: /^CNPJ /.test(nc.dataset.nome || "") ? "" : titulo(nc.dataset.nome || ""), tipo: "construtora" });
     const ec = ev.target.closest("[data-editar-cliente]"); if (ec) return abrirFormCliente(ec.dataset.editarCliente);

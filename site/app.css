@@ -756,7 +756,7 @@ table.t-eq { min-width: 780px; }
 select[data-papel] { min-width: 172px; }
 [data-nova-senha] { white-space: nowrap; }
 a.btn, a.btn:hover { text-decoration: none; }
-#pessoa-campos .ajuda-campo { font-size: 13px; color: var(--muted); }
+#pessoa-campos .ajuda-campo, #form-rua .ajuda-campo { font-size: 13px; color: var(--muted); }
 /* estados por pessoa e da empresa */
 .ufs-pessoa { display: flex; gap: 6px; flex-wrap: wrap; }
 .chip-uf { font: inherit; font-size: 13px; font-weight: 700; letter-spacing: .04em; padding: 6px 12px; min-height: 34px; border-radius: 999px;
@@ -857,3 +857,25 @@ button.link { background: none; border: 0; padding: 0; font: inherit; color: inh
   .t-clientes td[data-rot]:not([data-rot="Tipo"])::before { content: attr(data-rot) ": "; color: var(--muted); }
   .t-clientes td small { display: inline; margin-left: 6px; }
 }
+/* pescar obra, cliente da obra e obra de rua */
+.tag-rua { display: inline-block; font-size: 12px; font-weight: 600; padding: 3px 8px; border-radius: 8px; background: #e7eef9; color: var(--navy); white-space: nowrap; }
+.btn.pescar { min-height: 36px; padding: 0 14px; font-size: 14px; }
+.resumo-acoes { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; justify-content: flex-end; }
+#dlg-pescar { width: min(620px, calc(100vw - 24px)); overflow: auto; }
+#dlg-rua { width: min(780px, calc(100vw - 24px)); overflow: auto; }
+.opcoes-cli { display: grid; gap: 8px; }
+.opcao-cli { display: flex; gap: 12px; align-items: center; justify-content: space-between; padding: 10px 12px; border: 1px solid var(--line); border-radius: 12px; }
+label.opcao-cli { justify-content: flex-start; cursor: pointer; }
+label.opcao-cli:has(input:checked) { border-color: var(--navy); background: var(--surface-2); }
+.opcao-cli > span { display: grid; gap: 2px; min-width: 0; overflow-wrap: anywhere; }
+.opcao-cli small { color: var(--muted); font-size: 13px; }
+.opcao-cli.off { opacity: .65; }
+.opcao-cli input[type="radio"] { width: 20px; height: 20px; flex: none; accent-color: var(--navy); }
+.cli-obra { display: flex; gap: 10px; align-items: center; justify-content: space-between; flex-wrap: wrap; }
+.juntar { display: grid; gap: 8px; padding: 12px; border-radius: 12px; background: var(--surface-2); }
+.juntar .cand { display: flex; gap: 10px; align-items: center; justify-content: space-between; }
+.juntar .cand > span { display: grid; gap: 2px; min-width: 0; }
+.juntar .cand small { color: var(--muted); font-size: 13px; }
+.rua-dup { display: grid; gap: 6px; }
+.rua-dup .link { text-align: left; }
+#form-rua textarea { width: 100%; }
