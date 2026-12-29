@@ -29,6 +29,7 @@
   <symbol id="i-equipe" viewBox="0 0 24 24"><circle cx="9" cy="8" r="3.2"/><path d="M3 20c0-3.4 2.7-5.8 6-5.8s6 2.4 6 5.8M16 4.6a3.2 3.2 0 0 1 0 6.4M18.2 14.6c1.8.7 2.8 2.6 2.8 5.4"/></symbol>
   <symbol id="i-recolher" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="M9 4v16M16 10l-2 2 2 2"/></symbol>
   <symbol id="i-importar" viewBox="0 0 24 24"><path d="M12 15V4M7.5 8.5 12 4l4.5 4.5M4 14v4a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-4"/></symbol>
+  <symbol id="i-marca" viewBox="0 0 24 24"><path d="M3.5 12.6V4.5a1 1 0 0 1 1-1h8.1a1 1 0 0 1 .7.3l7.2 7.2a1 1 0 0 1 0 1.4l-8.1 8.1a1 1 0 0 1-1.4 0l-7.2-7.2a1 1 0 0 1-.3-.7z"/><circle cx="8.3" cy="8.3" r="1.6"/></symbol>
   <symbol id="i-menu" viewBox="0 0 24 24"><path d="M4 7h16M4 12h16M4 17h16"/></symbol>
   <symbol id="i-olho" viewBox="0 0 24 24"><path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12z"/><circle cx="12" cy="12" r="3"/></symbol>
   <symbol id="i-olho-fechado" viewBox="0 0 24 24"><path d="M3 3l18 18M10.6 5.6A9.6 9.6 0 0 1 12 5.5c6 0 9.5 6.5 9.5 6.5a17 17 0 0 1-2.9 3.6M6.3 6.6A16 16 0 0 0 2.5 12S6 18.5 12 18.5c1.6 0 3-.4 4.2-1M9.9 9.9a3 3 0 0 0 4.2 4.2"/></symbol>
@@ -182,6 +183,32 @@
       <button class="btn primario" type="button" id="pessoa-criar">Criar acesso com senha provisória</button>
     </div>
     <div class="conteudo" id="pessoa-pronto" hidden></div>
+  </form>
+</dialog>
+<dialog class="detalhe" id="dlg-marca" aria-labelledby="marca-titulo">
+  <form method="dialog" id="form-marca" novalidate>
+    <div class="cab-dialog"><h3 id="marca-titulo">Adicionar marca</h3><button class="btn discreto" value="cancelar" type="submit" formnovalidate aria-label="Fechar"><svg class="ico"><use href="#i-fechar"/></svg></button></div>
+    <div class="conteudo">
+      <div class="linha">
+        <div class="campo"><label for="marca-nome">Nome da marca</label><input id="marca-nome" type="text" maxlength="60" autocomplete="off" required></div>
+        <div class="campo largo"><label for="marca-desc">O que vende</label><input id="marca-desc" type="text" maxlength="120" autocomplete="off" placeholder="Ex.: fios e cabos elétricos"></div>
+      </div>
+      <fieldset class="campo sem-borda"><legend class="rotulo">Cor</legend><div class="cores" id="marca-cores" role="radiogroup" aria-label="Cor da marca"></div></fieldset>
+      <fieldset class="campo sem-borda"><legend class="rotulo">Janela de compra na obra</legend>
+        <div class="linha">
+          <div class="campo"><label for="marca-ini">Começa em (% do prazo)</label><input id="marca-ini" type="number" min="0" max="115" step="5" inputmode="numeric"></div>
+          <div class="campo"><label for="marca-fim">Termina em (% do prazo)</label><input id="marca-fim" type="number" min="5" max="120" step="5" inputmode="numeric"></div>
+        </div>
+        <div id="marca-previa" class="previa-janela"></div>
+      </fieldset>
+      <div class="campo"><label for="marca-comissao">Comissão (%)</label><input id="marca-comissao" type="text" inputmode="decimal" maxlength="6" autocomplete="off" placeholder="Opcional, ex.: 3,5">
+        <span class="ajuda-campo">Vai servir para calcular a comissão prevista e a realizada, quando os negócios e pedidos chegarem.</span></div>
+      <div class="aviso erro" id="marca-erro" hidden></div>
+      <div class="acoes-marca">
+        <button class="btn perigo" type="button" id="marca-excluir" hidden>Excluir marca</button>
+        <button class="btn primario" type="button" id="marca-salvar">Salvar</button>
+      </div>
+    </div>
   </form>
 </dialog>
 <div class="toast" id="toast" hidden></div>

@@ -4,13 +4,24 @@
    Telas: #todas (admin), #minhas (todos), #equipe (admin). */
 (function () {
   // ------------------------------------------------------------ regras (espelho de pipeline/regras.py)
-  const JANELAS = [
-    { nome: "Apresentação / especificação", curto: "Apresentação", desc: "apresentar a representação e entrar na especificação", ini: 0, fim: 30, cor: "var(--apresentacao)" },
-    { nome: "Vibra", curto: "Vibra", desc: "fios e cabos elétricos", ini: 30, fim: 65, cor: "var(--vibra)" },
-    { nome: "Mohawk", curto: "Mohawk", desc: "pisos e revestimentos (Eliane)", ini: 50, fim: 85, cor: "var(--mohawk)" },
-    { nome: "Lorenzetti", curto: "Lorenzetti", desc: "louças, metais e chuveiros", ini: 60, fim: 95, cor: "var(--lorenzetti)" },
-    { nome: "Assa Abloy", curto: "Assa Abloy", desc: "fechaduras, ferragens e portas", ini: 70, fim: 100, cor: "var(--assa)" },
+  // Apresentação / especificação é igual para todas as empresas; as marcas vêm do cadastro de cada empresa (tabela marcas)
+  const APRESENTACAO = { nome: "Apresentação / especificação", curto: "Apresentação", desc: "apresentar a representação e entrar na especificação", ini: 0, fim: 30, cor: "var(--apresentacao)", fixa: true };
+  // usadas só se o cadastro de marcas ainda não existir no banco (logo depois de publicar)
+  const MARCAS_PADRAO = [
+    { id: null, nome: "Vibra", descricao: "fios e cabos elétricos", cor: "#c2621c", fase_ini: 30, fase_fim: 65, comissao_pct: null, ativa: true },
+    { id: null, nome: "Mohawk", descricao: "pisos e revestimentos (Eliane)", cor: "#6250d6", fase_ini: 50, fase_fim: 85, comissao_pct: null, ativa: true },
+    { id: null, nome: "Lorenzetti", descricao: "louças, metais e chuveiros", cor: "#0e9384", fase_ini: 60, fase_fim: 95, comissao_pct: null, ativa: true },
+    { id: null, nome: "Assa Abloy", descricao: "fechaduras, ferragens e portas", cor: "#2d5c9c", fase_ini: 70, fase_fim: 100, comissao_pct: null, ativa: true },
   ];
+  let JANELAS = [APRESENTACAO], PRODUTOS = [];
+  const ordemMarca = (a, b) => (a.fase_ini - b.fase_ini) || (a.fase_fim - b.fase_fim) || a.nome.localeCompare(b.nome, "pt-BR");
+  function definirMarcas(lista) {
+    E.marcas = (lista || []).map((m) => ({ ...m, fase_ini: Number(m.fase_ini), fase_fim: Number(m.fase_fim),
+      comissao_pct: m.comissao_pct == null ? null : Number(m.comissao_pct) })).sort(ordemMarca);
+    PRODUTOS = E.marcas.filter((m) => m.ativa).map((m) => ({ id: m.id, nome: m.nome, curto: m.nome, desc: m.descricao || "",
+      ini: m.fase_ini, fim: m.fase_fim, cor: m.cor, marca: true }));
+    JANELAS = [APRESENTACAO, ...PRODUTOS];
+  }
   const FASES = [[15, "Início / fundação"], [45, "Estrutura"], [70, "Alvenaria e instalações"], [95, "Acabamento"],
     [115, "Finalização"], [Infinity, "Provavelmente concluída"]];
   // "Todas as obras" (admin) = view obras_radar no banco: ativas, iniciadas desde 2023, qualquer área, sem infraestrutura
@@ -28,7 +39,6 @@
   const TIPO_CURTO = { "Residencial multifamiliar": "Prédio residencial", "Comercial salas e lojas": "Comercial",
     "Galpão industrial": "Galpão", "Residencial unifamiliar": "Casa", "Conjunto habitacional popular": "Conjunto habitacional",
     "Casa popular": "Casa popular", "Edifício de Garagens": "Garagem" };
-  const JANELA_CURTA = { "Apresentação / especificação": "Apresentação", Vibra: "Vibra", Mohawk: "Mohawk", Lorenzetti: "Lorenzetti", "Assa Abloy": "Assa Abloy" };
   // forma de ver (lista ou fichas) fica lembrada neste aparelho
   const lerModo = () => { try { return localStorage.getItem("radar-modo") || "lista"; } catch (e) { return "lista"; } };
   const gravarModo = (m) => { try { localStorage.setItem("radar-modo", m); } catch (e) { /* sem armazenamento: só nesta sessão */ } };
@@ -104,11 +114,12 @@
 
   // ------------------------------------------------------------ estado
   const E = {
-    sb: null, eu: null, perfis: [], obras: new Map(), enc: [], acomp: new Map(), notas: new Map(),
+    sb: null, eu: null, perfis: [], marcas: [], marcasSemBanco: false, obras: new Map(), enc: [], acomp: new Map(), notas: new Map(),
     vista: "", filtros: {}, lista: [], mostradas: 0, baseNova: null, modo: lerModo(),
     links: new Map(), empresas: new Map(), salvas: new Set(), construtoras: new Map(), temEmpresas: false,
   };
   // diretor = admin da conta (também representante); cada conta só recebe do banco os próprios dados
+  const MARCA_COLS = "id,nome,descricao,cor,fase_ini,fase_fim,comissao_pct,ativa";
   let PERFIL_COLS = "id,nome,email,papel,ativo,plataforma,conta_id,ufs";
   const ehAdmin = () => E.eu && (E.eu.papel === "diretor" || E.eu.papel === "admin"); // "admin" = nome antigo (v1.0)
   const nomeDe = (id) => { const p = E.perfis.find((x) => x.id === id); return p ? p.nome || p.email : "—"; };
@@ -287,10 +298,15 @@
         if (precisaTrocarSenha(user)) return pedirSenhaNova(user, perfil);
       }
       E.eu = perfil;
-      const [{ data: areas, error: eArea }, est] = await Promise.all([
+      const [{ data: areas, error: eArea }, est, mar] = await Promise.all([
         E.sb.from("conta_areas").select("uf,cod_municipio").eq("conta_id", perfil.conta_id),
-        E.sb.rpc("meus_estados")]);
+        E.sb.rpc("meus_estados"),
+        E.sb.from("marcas").select(MARCA_COLS).order("fase_ini")]);
       if (eArea) throw eArea;
+      // cadastro de marcas ainda não instalado no banco: usa as 4 de antes, sem poder editar
+      E.marcasSemBanco = !!mar.error;
+      if (mar.error) console.warn("marcas:", mar.error.message);
+      definirMarcas(mar.error ? MARCAS_PADRAO : mar.data);
       E.areaConta = [...new Set((areas || []).map((a) => a.uf))].sort();
       E.ufs = est && !est.error && Array.isArray(est.data)
         ? [...new Set(est.data.map((x) => (typeof x === "string" ? x : Object.values(x || {})[0])).filter(Boolean))].sort()
@@ -398,7 +414,7 @@
   function rota() {
     if (!E.eu) return;
     let v = (location.hash || "").replace("#", "");
-    if (!["todas", "minhas", "construtoras", "importacao", "insights", "equipe"].includes(v) || (!ehAdmin() && ["todas", "importacao", "insights", "equipe"].includes(v))) v = ehAdmin() ? "todas" : "minhas";
+    if (!["todas", "minhas", "construtoras", "importacao", "insights", "marcas", "equipe"].includes(v) || (!ehAdmin() && ["todas", "importacao", "insights", "marcas", "equipe"].includes(v))) v = ehAdmin() ? "todas" : "minhas";
     E.vista = v;
     if (location.hash.replace("#", "") !== v) history.replaceState(null, "", "#" + v);
     renderAbas();
@@ -413,8 +429,9 @@
     abas.push(["construtoras", "Construtoras", E.construtoras.size]);
     if (ehAdmin()) abas.push(["importacao", "Importação", null]);
     if (ehAdmin()) abas.push(["insights", "Insights", null]);
+    if (ehAdmin()) abas.push(["marcas", "Marcas", E.marcas.filter((m) => m.ativa).length]);
     if (ehAdmin()) abas.push(["equipe", "Equipe", E.perfis.length]);
-    const ICO_MENU = { todas: "radar", minhas: "pin", construtoras: "predio", importacao: "importar", insights: "grafico", equipe: "equipe" };
+    const ICO_MENU = { todas: "radar", minhas: "pin", construtoras: "predio", importacao: "importar", insights: "grafico", marcas: "marca", equipe: "equipe" };
     $("abas").innerHTML = abas.map(([id, rot, n]) =>
       `<a href="#${id}" ${E.vista === id ? 'aria-current="page"' : ""}>${ico(ICO_MENU[id])}<span>${esc(rot)}</span>${n == null ? "" : `<span class="cont">${nf.format(n)}</span>`}</a>`).join("");
     const [tit, sub] = TITULOS[E.vista] ? TITULOS[E.vista](ehAdmin()) : ["", ""];
@@ -429,6 +446,7 @@
     construtoras: () => ["Construtoras", "Empresas responsáveis pelas obras, com as que estão na janela agora."],
     importacao: () => ["Importação de construtoras", "Em teste: cruze uma planilha de construtoras com as obras ativas de cada CNPJ."],
     insights: () => ["Insights", "Demanda prevista por marca, mercado e mapa das obras."],
+    marcas: () => ["Marcas", "As marcas que a empresa representa, com a janela de compra na obra e a comissão."],
     equipe: () => ["Equipe", "Andamento das representantes e acesso ao sistema."],
   };
   // Menu: na tela larga alterna entre aberto e trilho (só ícones), e a escolha fica guardada;
@@ -495,6 +513,7 @@
   function renderVista() {
     const c = $("conteudo");
     if (E.vista === "equipe") return renderEquipe();
+    if (E.vista === "marcas") return renderMarcas();
     if (E.vista === "construtoras") return renderConstrutoras();
     if (E.vista === "insights") return renderInsights();
     if (E.vista === "importacao") return renderImportacao();
@@ -604,7 +623,7 @@
   }
   const areaOk = (o) => (o.susp ? 0 : o.area || 0);
   function prioridade(a, b) {
-    const pa = a.janelas.filter((j) => j.ini > 0).length, pb = b.janelas.filter((j) => j.ini > 0).length;
+    const pa = a.janelas.filter((j) => j.marca).length, pb = b.janelas.filter((j) => j.marca).length;
     return (a.passou - b.passou) || (pb - pa) || (!a.janelas.length - !b.janelas.length) || (!a.cnpj - !b.cnpj) || (areaOk(b) - areaOk(a));
   }
   const ORDENS = {
@@ -673,7 +692,7 @@
       <div class="q-top"><span class="mun">${esc(o.tMun || titulo(o.municipio))}</span><span class="q-area">${o.area ? nf.format(Math.round(o.area)) + " m²" : "–"}</span></div>
       <div class="q-obra">${esc(o.tNome)}</div>
       ${o.nova ? `<span class="novo" title="Entrou na base nos últimos 7 dias">Obra Nova</span>` : ""}
-      ${o.janelas.length ? `<div class="q-prod">${o.janelas.map((j) => `<span class="mini" style="--c:${j.cor}">${esc(JANELA_CURTA[j.nome])}</span>`).join("")}</div>` : ""}
+      ${o.janelas.length ? `<div class="q-prod">${o.janelas.map((j) => `<span class="mini" style="--c:${j.cor}">${esc(j.curto)}</span>`).join("")}</div>` : ""}
       ${equipe ? `<div class="q-quem">${esc(nomeDe(vid))}</div>` : ""}
       ${rodape ? `<div class="q-rodape">${rodape}</div>` : ""}
     </div>`;
@@ -684,7 +703,7 @@
     if (o.pct == null) return "";
     const pos = (p) => ((Math.min(p, ESCALA_MAX) / ESCALA_MAX) * 100).toFixed(2) + "%";
     const raias = JANELAS.map((j, i) => `<div class="raia" style="top:${i * 9}px"><i class="${o.janelas.includes(j) ? "aberta" : ""}" style="--c:${j.cor};left:${pos(j.ini)};width:calc(${pos(j.fim)} - ${pos(j.ini)})"></i></div>`).join("");
-    return `<div class="trilho" aria-hidden="true">${raias}<div class="alem" style="left:${pos(100)}"></div><div class="hoje" style="left:${pos(o.pct)}"></div></div>
+    return `<div class="trilho" aria-hidden="true" style="height:${JANELAS.length * 9 + 1}px">${raias}<div class="alem" style="left:${pos(100)}"></div><div class="hoje" style="left:${pos(o.pct)}"></div></div>
       <div class="escala" aria-hidden="true"><span style="left:0">início</span><span style="left:${pos(50)}">metade</span><span style="left:${pos(100)}">fim previsto</span></div>`;
   }
   function blocoTempo(o) {
@@ -767,7 +786,7 @@
   function linha(o) {
     const barra = o.pct == null ? "" : `<span class="barra${o.passou ? " passou" : ""}"><i style="width:${Math.min(o.pct, 100).toFixed(0)}%"></i></span>`;
     const agora = o.janelas.length
-      ? o.janelas.map((j) => `<span class="mini" style="--c:${j.cor}">${esc(JANELA_CURTA[j.nome])}</span>`).join("")
+      ? o.janelas.map((j) => `<span class="mini" style="--c:${j.cor}">${esc(j.curto)}</span>`).join("")
       : o.passou ? `<span class="fraco">passou do prazo</span>` : `<span class="fraco">—</span>`;
     const avisos = [o.nova ? `<span class="novo" title="Entrou na base nos últimos 7 dias">Obra Nova</span>` : "", !o.cnpj ? `<span class="alerta">pessoa física</span>` : "",
       o.susp ? `<span class="alerta">área suspeita</span>` : ""].join("");
@@ -993,11 +1012,11 @@
       cidades.set(o.municipio, (cidades.get(o.municipio) || 0) + 1);
       area += o.susp ? 0 : o.area || 0;
       encDe(o.cno).forEach((e) => equipe.add(nomeDe(e.vendedor_id)));
-      o.janelas.filter((j) => j.ini > 0).forEach((j) => janelas.set(j.nome, (janelas.get(j.nome) || 0) + 1));
+      o.janelas.filter((j) => j.marca).forEach((j) => janelas.set(j.nome, (janelas.get(j.nome) || 0) + 1));
     });
     Object.assign(c, {
       lista: obras, n: obras.length, area, equipe: [...equipe],
-      naJanela: obras.filter((o) => o.janelas.some((j) => j.ini > 0)).length,
+      naJanela: obras.filter((o) => o.janelas.some((j) => j.marca)).length,
       andamento: obras.filter((o) => !o.passou).length,
       janelas, cidades: [...cidades.entries()].sort((a, b) => b[1] - a[1]).map(([k]) => k),
       tipos: new Set(obras.map((o) => o.destinacao || "Não informado")),
@@ -1076,7 +1095,7 @@
   }
   function janelasResumo(c) {
     if (!c.naJanela) return `<span class="fraco">nenhuma agora</span>`;
-    return `<b class="num">${c.naJanela}</b> ` + JANELAS.filter((j) => c.janelas.get(j.nome)).map((j) => `<span class="mini" style="--c:${j.cor}">${esc(JANELA_CURTA[j.nome])} ${c.janelas.get(j.nome)}</span>`).join("");
+    return `<b class="num">${c.naJanela}</b> ` + JANELAS.filter((j) => c.janelas.get(j.nome)).map((j) => `<span class="mini" style="--c:${j.cor}">${esc(j.curto)} ${c.janelas.get(j.nome)}</span>`).join("");
   }
   function historico(c) {
     const e = c.emp;
@@ -1137,7 +1156,7 @@
       <span class="topo-mini"><span class="mun">${esc(o.tMun || titulo(o.municipio))}</span><span class="tipo-mini">${ico(ICONE[o.destinacao] || "predio")}${esc(TIPO_CURTO[o.destinacao] || o.destinacao || "—")}</span><b>${o.area ? nf.format(Math.round(o.area)) + " m²" : "–"}</b></span>
       <span class="t">${esc(o.tNome)}</span>
       <span class="rodape-mini"><span>${esc(o.fase)}${o.pct == null ? "" : " · " + nf.format(Math.round(o.pct)) + "%"}</span>
-        ${o.janelas.filter((j) => j.ini > 0).map((j) => `<span class="mini" style="--c:${j.cor}">${esc(JANELA_CURTA[j.nome])}</span>`).join("")}
+        ${o.janelas.filter((j) => j.marca).map((j) => `<span class="mini" style="--c:${j.cor}">${esc(j.curto)}</span>`).join("")}
         ${vend ? `<span class="fraco">· ${esc(vend)}</span>` : ""}</span>
     </button>`;
   }
@@ -1181,7 +1200,6 @@
   const ESPECIAIS = {
     novas30: { rotulo: "Cadastradas nos últimos 30 dias", teste: (o) => o.data_registro && new Date(o.data_registro + "T00:00:00") >= new Date(HOJE - 30 * DIA) },
   };
-  const PRODUTOS = JANELAS.filter((j) => j.ini > 0);
   const MES_CURTO = ["jan", "fev", "mar", "abr", "mai", "jun", "jul", "ago", "set", "out", "nov", "dez"];
   // tipos do Mercado, na ordem fixa da paleta validada (cores --serie-1 a 6)
   const GRUPOS = [
@@ -1228,6 +1246,7 @@
   }
 
   // ---------- demanda prevista
+  const listaOu = (a) => (a.length < 2 ? a.join("") : a.slice(0, -1).join(", ") + " ou " + a[a.length - 1]);
   function renderDemanda() {
     const r = radar();
     const porMun = {}, porDest = {};
@@ -1245,7 +1264,7 @@
       <div class="kpis">
         <button type="button" class="kpi" data-kpi="radar"><span class="rot">Obras no radar</span><b>${nf.format(r.length)}</b><span class="sub">ativas, iniciadas desde 2023</span></button>
         <button type="button" class="kpi" data-kpi="novas"><span class="rot">Cadastradas nos últimos 30 dias</span><b>${nf.format(novas)}</b><span class="sub">ver a lista</span></button>
-        <button type="button" class="kpi" data-kpi="entram"><span class="rot">Entram numa janela em 90 dias</span><b>${nf.format(entram.length)}</b><span class="sub">Vibra, Mohawk, Lorenzetti ou Assa Abloy</span></button>
+        <button type="button" class="kpi" data-kpi="entram"><span class="rot">Entram numa janela em 90 dias</span><b>${nf.format(entram.length)}</b><span class="sub">${esc(listaOu(PRODUTOS.map((m) => m.nome)) || "cadastre as marcas da empresa")}</span></button>
         <button type="button" class="kpi" data-kpi="construtoras"><span class="rot">Construtoras com obra na janela</span><b>${nf.format(cJanela)}</b><span class="sub">ver construtoras</span></button>
       </div>
       <section class="painel">
@@ -1264,6 +1283,10 @@
         <div class="tabela-viz" id="matriz"></div>
         <div class="escala-viz" aria-hidden="true"><span>menos</span>${[0, 1, 2, 3, 4, 5].map((i) => `<i style="background:var(--seq-${i})"></i>`).join("")}<span>mais</span></div>
       </section>`;
+    if (!PRODUTOS.length) {
+      $("matriz").innerHTML = `<p class="vazio-marcas">Nenhuma marca ativa. ${ehAdmin() ? `Cadastre as marcas da empresa em <a href="#marcas">Marcas</a> para ver a demanda de cada uma.` : "O diretor da empresa cadastra as marcas."}</p>`;
+      return;
+    }
     desenharMatriz();
   }
   function desenharMatriz() {
@@ -1782,6 +1805,136 @@
         <tbody>${pessoas.map((x) => `<tr><th scope="row"><button type="button" class="link-cidade" data-eq-quadro="${esc(x.p.id)}">${esc(x.p.nome || x.p.email)}</button></th>${grupos.map(([k, r, t]) => cel(x, k, r, t)).join("")}</tr>`).join("")}</tbody>
       </table></div></section>`;
   }
+  // ------------------------------------------------------------ marcas (só o diretor)
+  const CORES_MARCA = [["#c2621c", "Cobre"], ["#6250d6", "Violeta"], ["#0e9384", "Verde-água"], ["#2d5c9c", "Aço"],
+    ["#b4235a", "Vinho"], ["#5a7d1a", "Oliva"], ["#8a5a00", "Mostarda"], ["#0b6fb8", "Azul"], ["#7a4b2a", "Marrom"], ["#4b5563", "Grafite"]];
+  const faseDe = (p) => FASES.find((f) => p < f[0])[1];
+  const pctTxt = (v) => nf.format(v) + "%";
+  function faseTxt(ini, fim) {
+    const a = faseDe(ini), b = faseDe(Math.max(ini, fim - 0.1));
+    return a === b ? a : `${a} até ${b}`;
+  }
+  // barra de 0% a 120% do prazo, com as fases e a janela da marca
+  function barraJanela(ini, fim, cor, comFases) {
+    const pos = (v) => ((Math.min(v, 120) / 120) * 100).toFixed(2) + "%";
+    const cortes = [0, 15, 45, 70, 95, 115];
+    const fases = comFases ? cortes.slice(0, -1).map((c, i) => `<span class="fase-seg" style="left:${pos(c)};width:calc(${pos(cortes[i + 1])} - ${pos(c)})">${esc(FASES[i][1])}</span>`).join("") : "";
+    return `<div class="barra-janela${comFases ? " com-fases" : ""}" aria-hidden="true">${fases}<i class="trilho-j"></i>
+      <i class="janela-j" style="left:${pos(ini)};width:calc(${pos(fim)} - ${pos(ini)});--c:${cor}"></i><i class="fim-j" style="left:${pos(100)}"></i></div>`;
+  }
+  const naJanelaAgora = (ini, fim) => [...E.obras.values()].filter((o) => o.recorte && o.pct != null && o.pct >= ini && o.pct < fim).length;
+  function renderMarcas() {
+    const linhas = E.marcas.map((m) => `<tr class="${m.ativa ? "" : "inativa"}">
+        <th scope="row"><span class="marca-nome"><span class="dot" style="background:${esc(m.cor)}"></span>${esc(m.nome)}</span>${m.descricao ? `<small>${esc(m.descricao)}</small>` : ""}</th>
+        <td class="col-janela"><div class="janela-txt"><b>${pctTxt(m.fase_ini)} a ${pctTxt(m.fase_fim)}</b> do prazo · ${esc(faseTxt(m.fase_ini, m.fase_fim))}</div>${barraJanela(m.fase_ini, m.fase_fim, m.cor)}</td>
+        <td class="n" data-rot="Comissão">${m.comissao_pct == null ? `<span class="fraco">—</span>` : pctTxt(m.comissao_pct)}</td>
+        <td class="n" data-rot="Obras na janela agora">${m.ativa ? nf.format(naJanelaAgora(m.fase_ini, m.fase_fim)) : `<span class="fraco">—</span>`}</td>
+        <td class="col-ativa"><label class="toggle"><input type="checkbox" data-marca-ativa="${m.id}" ${m.ativa ? "checked" : ""} ${E.marcasSemBanco ? "disabled" : ""}> ativa</label></td>
+        <td class="col-editar"><button type="button" class="btn discreto" data-editar-marca="${m.id}" ${E.marcasSemBanco ? "disabled" : ""}>Editar</button></td>
+      </tr>`).join("");
+    $("conteudo").innerHTML = `
+      ${E.marcasSemBanco ? `<div class="aviso erro">O cadastro de marcas está sendo instalado. Por enquanto aparecem as marcas de antes, sem edição. Recarregue a página em alguns minutos.</div>` : ""}
+      <div class="titulo-acao"><h2 class="titulo-sec">Marcas da empresa</h2>
+        <button class="btn primario" type="button" data-add-marca ${E.marcasSemBanco ? "disabled" : ""}>Adicionar marca</button></div>
+      ${E.marcas.length ? `<div class="tabela"><table class="t-marcas">
+        <thead><tr><th>Marca</th><th>Janela de compra na obra</th><th class="n">Comissão</th><th class="n">Obras na janela agora</th><th>Situação</th><th><span class="sr">Ações</span></th></tr></thead>
+        <tbody>${linhas}</tbody></table></div>`
+        : `<div class="painel vazio-marcas">Nenhuma marca cadastrada. Toque em <b>Adicionar marca</b> para começar.</div>`}
+      <div class="explica">
+        <b>Como funciona</b>
+        <p>A <b>janela de compra</b> é o trecho da obra em que a marca costuma ser comprada, em % do prazo: 0% é o início e 100% é o fim previsto. Uma obra aparece com a marca quando está dentro da janela dela, nas listas, nas fichas e na Demanda do Insights.</p>
+        <p>Antes das marcas, de 0% a 30% do prazo, toda obra passa pela fase de <b>Apresentação / especificação</b>, que é igual para todas as empresas.</p>
+        <p>A <b>comissão</b> é opcional e vai servir para calcular a comissão prevista e a realizada quando os negócios e pedidos chegarem. Desmarcar <b>ativa</b> tira a marca das obras e do Insights sem apagar o cadastro.</p>
+      </div>`;
+  }
+  let marcaEditando = null;
+  function abrirMarca(id) {
+    const m = id ? E.marcas.find((x) => String(x.id) === String(id)) : null;
+    marcaEditando = m;
+    $("marca-titulo").textContent = m ? `Editar ${m.nome}` : "Adicionar marca";
+    $("marca-nome").value = m ? m.nome : "";
+    $("marca-desc").value = m ? m.descricao || "" : "";
+    $("marca-ini").value = m ? m.fase_ini : 30;
+    $("marca-fim").value = m ? m.fase_fim : 60;
+    $("marca-comissao").value = m && m.comissao_pct != null ? String(m.comissao_pct).replace(".", ",") : "";
+    const usadas = new Set(E.marcas.filter((x) => x !== m).map((x) => x.cor));
+    const cor = m ? m.cor : (CORES_MARCA.find(([c]) => !usadas.has(c)) || CORES_MARCA[0])[0];
+    $("marca-cores").innerHTML = CORES_MARCA.map(([c, n]) => `<label class="cor" title="${n}"><input type="radio" name="marca-cor" value="${c}" ${c === cor ? "checked" : ""} aria-label="${n}"><span style="background:${c}"></span></label>`).join("")
+      + (CORES_MARCA.some(([c]) => c === cor) ? "" : `<label class="cor" title="Cor atual"><input type="radio" name="marca-cor" value="${esc(cor)}" checked aria-label="Cor atual"><span style="background:${esc(cor)}"></span></label>`);
+    $("marca-erro").hidden = true;
+    $("marca-excluir").hidden = !m;
+    previaMarca();
+    $("dlg-marca").showModal();
+    setTimeout(() => $("marca-nome").focus(), 50);
+  }
+  const numero = (v) => (String(v).trim() === "" ? null : Number(String(v).replace(",", ".")));
+  function lerMarca() {
+    const cor = (document.querySelector('input[name="marca-cor"]:checked') || {}).value || CORES_MARCA[0][0];
+    return { nome: $("marca-nome").value.trim().replace(/\s+/g, " "), descricao: $("marca-desc").value.trim() || null, cor,
+      fase_ini: numero($("marca-ini").value), fase_fim: numero($("marca-fim").value), comissao_pct: numero($("marca-comissao").value) };
+  }
+  function problemaMarca(d) {
+    if (!d.nome) return "Escreva o nome da marca.";
+    if (d.fase_ini == null || d.fase_fim == null || Number.isNaN(d.fase_ini) || Number.isNaN(d.fase_fim)) return "Preencha o começo e o fim da janela de compra.";
+    if (d.fase_ini < 0 || d.fase_fim > 120) return "A janela vai de 0% a 120% do prazo da obra.";
+    if (d.fase_ini >= d.fase_fim) return "O fim da janela precisa ser depois do começo.";
+    if (d.comissao_pct != null && (Number.isNaN(d.comissao_pct) || d.comissao_pct < 0 || d.comissao_pct > 100)) return "A comissão vai de 0% a 100%.";
+    const outra = E.marcas.find((x) => x !== marcaEditando && sem(x.nome) === sem(d.nome));
+    if (outra) return "Já existe uma marca com esse nome.";
+    return "";
+  }
+  function previaMarca() {
+    const d = lerMarca(), ok = !problemaMarca({ ...d, nome: d.nome || "x" });
+    $("marca-previa").innerHTML = ok
+      ? `${barraJanela(d.fase_ini, d.fase_fim, d.cor, true)}<p class="ajuda-campo"><b>${esc(faseTxt(d.fase_ini, d.fase_fim))}</b>. Hoje, ${nf.format(naJanelaAgora(d.fase_ini, d.fase_fim))} obras do radar estão nessa janela.</p>`
+      : `<p class="ajuda-campo">Em % do prazo da obra: 0% é o início e 100% é o fim previsto.</p>`;
+  }
+  async function recarregarMarcas() {
+    const { data, error } = await E.sb.from("marcas").select(MARCA_COLS).order("fase_ini");
+    if (error) throw error;
+    definirMarcas(data);
+    E.obras.forEach((o) => { o.janelas = o.pct == null ? [] : JANELAS.filter((j) => o.pct >= j.ini && o.pct < j.fim); });
+    E.construtoras.forEach((c) => resumirConstrutora(c));
+    I.celulas = new Map();
+    renderAbas();
+  }
+  const erroMarca = (e) => (e && e.code === "23505" ? "Já existe uma marca com esse nome."
+    : e && (e.code === "42501" || /security|permission/i.test(e.message || "")) ? "Só o diretor da empresa pode mudar as marcas."
+    : "Não foi possível salvar a marca. Tente de novo.");
+  async function salvarMarca() {
+    const d = lerMarca(), prob = problemaMarca(d);
+    const erro = (t) => { $("marca-erro").textContent = t; $("marca-erro").hidden = false; };
+    if (prob) return erro(prob);
+    const btn = $("marca-salvar"); btn.disabled = true; $("marca-erro").hidden = true;
+    try {
+      const r = marcaEditando
+        ? await E.sb.from("marcas").update(d).eq("id", marcaEditando.id).select("id")
+        : await E.sb.from("marcas").insert({ ...d, ativa: true }).select("id");
+      if (r.error || !r.data || !r.data.length) { if (r.error) console.error(r.error); return erro(erroMarca(r.error)); }
+      await recarregarMarcas();
+      $("dlg-marca").close();
+      toast(marcaEditando ? `${d.nome} atualizada.` : `${d.nome} cadastrada.`);
+      renderMarcas();
+    } catch (e) { console.error(e); erro(erroMarca(e)); } finally { btn.disabled = false; }
+  }
+  async function alternarMarca(id, ativa) {
+    const m = E.marcas.find((x) => String(x.id) === String(id)); if (!m) return;
+    const r = await E.sb.from("marcas").update({ ativa }).eq("id", m.id).select("id");
+    if (r.error || !r.data || !r.data.length) { if (r.error) console.error(r.error); toast(erroMarca(r.error)); return renderMarcas(); }
+    await recarregarMarcas();
+    toast(ativa ? `${m.nome} voltou para as obras.` : `${m.nome} saiu das obras e do Insights.`);
+    renderMarcas();
+  }
+  async function excluirMarca() {
+    const m = marcaEditando; if (!m) return;
+    if (!confirm(`Excluir a marca ${m.nome}? Ela sai das obras e do Insights. Para só esconder, desmarque "ativa".`)) return;
+    const r = await E.sb.from("marcas").delete().eq("id", m.id).select("id");
+    if (r.error || !r.data || !r.data.length) { if (r.error) console.error(r.error); return toast(erroMarca(r.error)); }
+    await recarregarMarcas();
+    $("dlg-marca").close();
+    toast(`${m.nome} excluída.`);
+    renderMarcas();
+  }
   function renderEquipe() {
     const linhas = E.perfis.map((p) => {
       const obras = new Set(E.enc.filter((e) => e.vendedor_id === p.id).map((e) => e.cno));
@@ -1953,6 +2106,11 @@
     $("pessoa-campos").hidden = true; $("pessoa-pronto").hidden = false;
   }
   $("pessoa-criar").addEventListener("click", criarPessoa);
+  $("marca-salvar").addEventListener("click", salvarMarca);
+  $("marca-excluir").addEventListener("click", excluirMarca);
+  $("form-marca").addEventListener("input", () => { $("marca-erro").hidden = true; previaMarca(); });
+  $("form-marca").addEventListener("change", previaMarca);
+  $("form-marca").addEventListener("keydown", (ev) => { if (ev.key === "Enter" && ev.target.matches("input:not([type=radio])")) { ev.preventDefault(); salvarMarca(); } });
   $("form-pessoa").addEventListener("keydown", (ev) => { if (ev.key === "Enter" && ev.target.matches("#pessoa-nome, #pessoa-email")) { ev.preventDefault(); criarPessoa(); } });
   $("dlg-pessoa").addEventListener("click", (ev) => { const c = ev.target.closest("[data-copiar]"); if (c) copiar(c); });
   $("dlg-pessoa").addEventListener("close", () => { $("pessoa-pronto").innerHTML = ""; });
@@ -2369,6 +2527,7 @@
     if (t.dataset.proxima !== undefined && t.matches("[data-proxima]")) return salvarAcomp(t.dataset.proxima, { proxima_acao: t.value || null });
     if (t.dataset.papel) return alterarPerfil(t.dataset.papel, { papel: t.value });
     if (t.dataset.ativo) return alterarPerfil(t.dataset.ativo, { ativo: t.checked });
+    if (t.dataset.marcaAtiva) return alternarMarca(t.dataset.marcaAtiva, t.checked);
   });
   conteudo.addEventListener("click", (ev) => {
     const t = ev.target;
@@ -2385,6 +2544,8 @@
     const rem = t.closest("[data-remover]"); if (rem) return remover(rem.dataset.remover, rem.dataset.vendedor);
     const cop = t.closest("[data-copiar]"); if (cop) return copiar(cop);
     if (t.closest("[data-add-pessoa]")) return abrirPessoa();
+    if (t.closest("[data-add-marca]")) return abrirMarca(null);
+    const em = t.closest("[data-editar-marca]"); if (em && !em.disabled) return abrirMarca(em.dataset.editarMarca);
     const up = t.closest("[data-uf-pessoa]"); if (up && !up.disabled) return trocarUfPessoa(up.dataset.ufPessoa, up.dataset.uf);
     const ue = t.closest("[data-uf-empresa]"); if (ue) return trocarUfEmpresa(ue.dataset.ufEmpresa);
     const ns = t.closest("[data-nova-senha]"); if (ns) return novaSenha(ns.dataset.novaSenha);
