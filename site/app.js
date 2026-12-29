@@ -94,6 +94,7 @@
     links: new Map(), empresas: new Map(), salvas: new Set(), construtoras: new Map(), temEmpresas: false,
   };
   // diretor = admin da conta (também representante); cada conta só recebe do banco os próprios dados
+  const PERFIL_COLS = "id,nome,email,papel,ativo,plataforma,conta_id";
   const ehAdmin = () => E.eu && (E.eu.papel === "diretor" || E.eu.papel === "admin"); // "admin" = nome antigo (v1.0)
   const nomeDe = (id) => { const p = E.perfis.find((x) => x.id === id); return p ? p.nome || p.email : "—"; };
   const encDe = (cno) => E.enc.filter((e) => e.cno === cno);
@@ -127,6 +128,7 @@
   function mostrarEntrada() {
     E.eu = null;
     $("erro-entrada").hidden = true; $("aviso-entrada").hidden = true;
+    $("form-entrada").hidden = false; $("form-primeira-senha").hidden = true;
     mostrar("entrada");
     setTimeout(() => $("email").focus(), 50);
   }
@@ -161,7 +163,7 @@
   async function carregarTudo() {
     const sb = E.sb;
     const [perfis, enc, acomp, notas] = await Promise.all([
-      paginar(() => sb.from("perfis").select("id,nome,email,papel,ativo").order("nome")),
+      paginar(() => sb.from("perfis").select(PERFIL_COLS).order("nome")),
       paginar(() => sb.from("encaminhamentos").select("cno,vendedor_id,encaminhado_em").order("cno")),
       paginar(() => sb.from("acompanhamento").select("cno,vendedor_id,status,proxima_acao,atualizado_em").order("cno")),
       paginar(() => sb.from("anotacoes").select("cno").order("cno")),
@@ -256,10 +258,15 @@
   async function entrar(user) {
     msg("Carregando obras…");
     try {
-      const { data: perfil, error } = await E.sb.from("perfis").select("id,nome,email,papel,ativo").eq("id", user.id).maybeSingle();
+      const { data: perfil, error } = await E.sb.from("perfis").select(PERFIL_COLS).eq("id", user.id).maybeSingle();
       if (error) throw error;
       if (!perfil) return msg("Seu usuário não tem perfil no sistema. Fale com o administrador.", { rotulo: "Sair", fn: sair });
-      if (!perfil.ativo) return msg("Seu acesso está desativado. Fale com o administrador.", { rotulo: "Sair", fn: sair });
+      if (!perfil.ativo) return msg("Seu acesso está desativado. Fale com o diretor da sua empresa.", { rotulo: "Sair", fn: sair });
+      if (perfil.conta_id == null) return msg("Seu login ainda não faz parte de nenhuma empresa. Peça ao diretor da sua empresa para cadastrar você no radar de obras.", { rotulo: "Sair", fn: sair });
+      if (precisaTrocarSenha(user)) {
+        try { const { data } = await E.sb.auth.getUser(); if (data && data.user) user = data.user; } catch (e) { /* usa o que já tem */ }
+        if (precisaTrocarSenha(user)) return pedirSenhaNova(user, perfil);
+      }
       E.eu = perfil;
       await carregarTudo();
     } catch (e) {
@@ -273,6 +280,48 @@
     mostrar("app");
     rota();
   }
+  // senha provisória (criada pelo diretor): a pessoa cria a dela antes de entrar
+  const precisaTrocarSenha = (user) => !!(user && user.user_metadata && user.user_metadata.trocar_senha === true);
+  function pedirSenhaNova(user, perfil) {
+    E.eu = null;
+    const nome = String(perfil.nome || "").trim().split(/\s+/)[0];
+    $("ps-sub").textContent = `${nome ? "Olá, " + nome + "! " : ""}Você entrou com uma senha provisória. Crie a sua para continuar.`;
+    $("ps-email").value = user.email || "";
+    $("ps-senha").value = ""; $("ps-confirma").value = ""; $("ps-erro").hidden = true;
+    $("form-entrada").hidden = true; $("form-primeira-senha").hidden = false;
+    mostrar("entrada");
+    setTimeout(() => $("ps-senha").focus(), 50);
+  }
+  function erroDeSenha(error) {
+    const m = (error && error.message) || String(error);
+    if (/different from the old/i.test(m)) return "A senha nova precisa ser diferente da provisória.";
+    if (/weak|at least|characters|pwned|leaked/i.test(m)) return "Senha fraca ou muito comum. Use pelo menos 8 caracteres, com letras e números.";
+    if (/reauthenticat|recent/i.test(m)) return "Por segurança, saia, entre de novo e troque a senha logo em seguida.";
+    if (/fetch|network/i.test(m)) return "Sem conexão com o servidor. Confira a internet e tente de novo.";
+    return m;
+  }
+  $("form-primeira-senha").addEventListener("submit", async (ev) => {
+    ev.preventDefault();
+    const s = $("ps-senha").value, c = $("ps-confirma").value;
+    const erro = (t) => { $("ps-erro").textContent = t; $("ps-erro").hidden = false; };
+    if (s.length < 8) return erro("A senha precisa ter pelo menos 8 caracteres.");
+    if (s !== c) return erro("As duas senhas não são iguais.");
+    const btn = $("ps-salvar"); btn.disabled = true; $("ps-erro").hidden = true;
+    const { data, error } = await E.sb.auth.updateUser({ password: s, data: { trocar_senha: false } });
+    btn.disabled = false;
+    if (error) return erro(erroDeSenha(error));
+    $("ps-senha").value = ""; $("ps-confirma").value = "";
+    toast("Senha criada");
+    await entrar(data.user);
+  });
+  $("ps-sair").addEventListener("click", () => sair());
+  $("ps-ver").addEventListener("click", () => {
+    const ver = $("ps-senha").type === "password";
+    ["ps-senha", "ps-confirma"].forEach((i) => ($(i).type = ver ? "text" : "password"));
+    $("ps-ver").setAttribute("aria-pressed", String(ver));
+    $("ps-ver").setAttribute("aria-label", ver ? "Ocultar senha" : "Mostrar senha");
+    $("ps-ver").innerHTML = `<svg class="ico"><use href="#i-${ver ? "olho-fechado" : "olho"}"/></svg>`;
+  });
   async function sair() {
     await E.sb.auth.signOut();
     mostrarEntrada();
@@ -301,17 +350,17 @@
     $("ver-senha").setAttribute("aria-label", ver ? "Ocultar senha" : "Mostrar senha");
     $("ver-senha").innerHTML = `<svg class="ico"><use href="#i-${ver ? "olho-fechado" : "olho"}"/></svg>`;
   });
-  // as contas são criadas pelo administrador; a senha nova também
+  // os acessos são criados pelo diretor da empresa; a senha provisória nova também
   $("esqueci").addEventListener("click", () => {
-    $("aviso-entrada").textContent = "Peça ao administrador do sistema para criar uma nova senha para você. Depois, troque-a em “Trocar senha”, no seu nome.";
+    $("aviso-entrada").textContent = "Peça ao diretor da sua empresa uma senha provisória nova. No próximo acesso, o sistema pede para você criar a sua.";
     $("aviso-entrada").hidden = false;
   });
   $("btn-senha").addEventListener("click", () => { abrirConta(false); $("nova-senha").value = ""; $("erro-senha").hidden = true; $("dlg-senha").showModal(); });
   $("btn-salvar-senha").addEventListener("click", async () => {
     const s = $("nova-senha").value;
     if (s.length < 8) { $("erro-senha").textContent = "A senha precisa ter pelo menos 8 caracteres."; $("erro-senha").hidden = false; return; }
-    const { error } = await E.sb.auth.updateUser({ password: s });
-    if (error) { $("erro-senha").textContent = error.message; $("erro-senha").hidden = false; return; }
+    const { error } = await E.sb.auth.updateUser({ password: s, data: { trocar_senha: false } });
+    if (error) { $("erro-senha").textContent = erroDeSenha(error); $("erro-senha").hidden = false; return; }
     $("dlg-senha").close(); toast("Senha alterada");
   });
 
@@ -751,13 +800,13 @@
     return n.length === 14 ? `<a class="copiar" href="https://cnpja.com/office/${n}" target="_blank" rel="noopener noreferrer">Ver no CNPJá ↗</a>` : "";
   }
   async function copiar(btn) {
-    const txt = btn.dataset.copiar;
+    const txt = btn.dataset.copiar, antes = btn.dataset.rotulo || (btn.dataset.rotulo = btn.textContent);
     try { await navigator.clipboard.writeText(txt); btn.textContent = "Copiado"; }
     catch (e) {
       const r = document.createRange(); r.selectNodeContents(btn.previousElementSibling || btn);
       const s = getSelection(); s.removeAllRanges(); s.addRange(r); btn.textContent = "Selecionado";
     }
-    setTimeout(() => (btn.textContent = "Copiar CNPJ"), 1500);
+    setTimeout(() => (btn.textContent = antes), 1500);
   }
 
   // ------------------------------------------------------------ painel lateral
@@ -1683,40 +1732,117 @@
       const obras = new Set(E.enc.filter((e) => e.vendedor_id === p.id).map((e) => e.cno));
       const cont = {}; obras.forEach((c) => { const s = (acompDe(c, p.id) || {}).status || "nova"; cont[s] = (cont[s] || 0) + 1; });
       const resumo = STATUS.filter(([k]) => cont[k]).map(([k, r]) => `<span class="status" data-s="${k}">${r} ${cont[k]}</span>`).join(" ");
-      const euMesmo = p.id === E.eu.id;
+      const euMesmo = p.id === E.eu.id, travado = euMesmo || (p.plataforma && !E.eu.plataforma);
+      const senha = !euMesmo && !p.plataforma && p.papel === "representante" && p.ativo
+        ? `<button class="btn discreto" type="button" data-nova-senha="${esc(p.id)}">Nova senha</button>` : `<span style="color:var(--muted)">—</span>`;
       return `<tr>
-        <td><b>${esc(p.nome || "—")}</b><br><span style="color:var(--muted);font-size:14px">${esc(p.email || "")}</span></td>
-        <td><select data-papel="${esc(p.id)}" ${euMesmo ? "disabled" : ""} aria-label="Papel de ${esc(p.nome || p.email)}">
+        <td><b>${esc(p.nome || "—")}</b>${p.plataforma ? ' <span class="tag-plataforma">admin da plataforma</span>' : ""}<br><span style="color:var(--muted);font-size:14px">${esc(p.email || "")}</span></td>
+        <td><select data-papel="${esc(p.id)}" ${travado ? "disabled" : ""} aria-label="Papel de ${esc(p.nome || p.email)}">
           <option value="representante" ${p.papel === "representante" ? "selected" : ""}>Representante</option>
           <option value="diretor" ${p.papel === "diretor" ? "selected" : ""}>Diretor</option></select></td>
-        <td><label class="toggle"><input type="checkbox" data-ativo="${esc(p.id)}" ${p.ativo ? "checked" : ""} ${euMesmo ? "disabled" : ""}> ativo</label></td>
+        <td><label class="toggle"><input type="checkbox" data-ativo="${esc(p.id)}" ${p.ativo ? "checked" : ""} ${travado ? "disabled" : ""}> ativo</label></td>
         <td class="n">${obras.size}</td>
         <td>${resumo || '<span style="color:var(--muted)">—</span>'}</td>
+        <td>${senha}</td>
       </tr>`;
     }).join("");
     $("conteudo").innerHTML = `
       ${painelEquipe()}
-      <h2 class="titulo-sec">Pessoas e acessos</h2>
+      <div class="titulo-acao"><h2 class="titulo-sec">Pessoas e acessos</h2>
+        <button class="btn primario" type="button" data-add-pessoa>Adicionar pessoa</button></div>
       <div class="tabela"><table>
-        <thead><tr><th>Pessoa</th><th>Papel</th><th>Acesso</th><th class="n">Obras</th><th>Andamento</th></tr></thead>
+        <thead><tr><th>Pessoa</th><th>Papel</th><th>Acesso</th><th class="n">Obras</th><th>Andamento</th><th>Senha</th></tr></thead>
         <tbody>${linhas}</tbody></table></div>
       <div class="explica">
-        <b>Como adicionar um representante</b>
+        <b>Como dar acesso a alguém</b>
         <ol>
-          <li>No Supabase, abra o projeto <b>radar-obras</b> → <b>Authentication</b> → <b>Users</b> → <b>Add user</b> → <b>Create new user</b>.</li>
-          <li>Coloque o e-mail do representante e uma senha provisória, marque <b>Auto Confirm User</b> e crie.</li>
-          <li>Recarregue esta página: a pessoa aparece aqui como representante. Envie a ela o endereço do site, o e-mail e a senha provisória.</li>
-          <li>No primeiro acesso, ela troca a senha em <b>Trocar senha</b>, no topo da tela.</li>
+          <li>Toque em <b>Adicionar pessoa</b> e preencha nome, e-mail e papel.</li>
+          <li>O sistema cria uma <b>senha provisória</b>. Envie o acesso para a pessoa pelo WhatsApp ou copiando a mensagem.</li>
+          <li>No primeiro acesso, ela cria a própria senha.</li>
+          <li>Se um representante perder a senha, toque em <b>Nova senha</b> na linha dele.</li>
         </ol>
         <p>Desmarcar <b>ativo</b> bloqueia o acesso sem apagar o histórico. <b>Diretor</b> vê todas as obras da área da empresa, encaminha e cuida da equipe; <b>representante</b> vê só as obras encaminhadas a ele. Cada obra fica com uma pessoa só.</p>
       </div>`;
   }
   async function alterarPerfil(id, mudanca) {
-    const { error } = await E.sb.from("perfis").update(mudanca).eq("id", id);
+    const { data, error } = await E.sb.from("perfis").update(mudanca).eq("id", id).select("id");
     if (error) { falha(error, "Não foi possível alterar"); return renderEquipe(); }
+    if (!data || !data.length) { toast("Sem permissão para alterar esta pessoa."); return renderEquipe(); }
     Object.assign(E.perfis.find((p) => p.id === id), mudanca);
     toast("Equipe atualizada");
   }
+
+  // cadastro de pessoas e senha provisória (pelo Worker, que guarda a chave secreta do Supabase)
+  async function chamarApi(caminho, corpo) {
+    const { data } = await E.sb.auth.getSession();
+    const token = data && data.session && data.session.access_token;
+    if (!token) throw new Error("Sua sessão expirou. Entre de novo no sistema.");
+    let r;
+    try {
+      r = await fetch(caminho, { method: "POST", headers: { "content-type": "application/json", authorization: "Bearer " + token }, body: JSON.stringify(corpo) });
+    } catch (e) { throw new Error("Sem conexão com o servidor. Confira a internet e tente de novo."); }
+    let d = null;
+    try { d = await r.json(); } catch (e) { /* sem corpo */ }
+    if (!r.ok) throw new Error((d && d.erro) || `Não foi possível concluir (erro ${r.status}).`);
+    return d;
+  }
+  async function recarregarPerfis() {
+    try { E.perfis = await paginar(() => E.sb.from("perfis").select(PERFIL_COLS).order("nome")); } catch (e) { console.error(e); }
+  }
+  function abrirPessoa() {
+    ["pessoa-nome", "pessoa-email"].forEach((i) => ($(i).value = ""));
+    $("pessoa-papel").value = "representante"; $("pessoa-erro").hidden = true;
+    $("pessoa-titulo").textContent = "Adicionar pessoa";
+    $("pessoa-campos").hidden = false; $("pessoa-pronto").hidden = true; $("pessoa-pronto").innerHTML = "";
+    $("dlg-pessoa").showModal();
+    setTimeout(() => $("pessoa-nome").focus(), 50);
+  }
+  async function criarPessoa() {
+    const nome = $("pessoa-nome").value.trim(), email = $("pessoa-email").value.trim(), papel = $("pessoa-papel").value;
+    const erro = (t) => { $("pessoa-erro").textContent = t; $("pessoa-erro").hidden = false; };
+    if (nome.length < 2) return erro("Escreva o nome da pessoa.");
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(email)) return erro("Confira o e-mail.");
+    const btn = $("pessoa-criar"); btn.disabled = true; btn.textContent = "Criando acesso…"; $("pessoa-erro").hidden = true;
+    try {
+      const d = await chamarApi("/api/equipe/pessoas", { nome, email, papel });
+      mostrarAcesso(d, "criado");
+      await recarregarPerfis();
+      if (E.vista === "equipe") renderEquipe();
+    } catch (e) { erro(e.message); }
+    finally { btn.disabled = false; btn.textContent = "Criar acesso com senha provisória"; }
+  }
+  async function novaSenha(id) {
+    const p = E.perfis.find((x) => x.id === id); if (!p) return;
+    if (!confirm(`Gerar uma senha provisória nova para ${p.nome || p.email}? A senha atual deixa de funcionar.`)) return;
+    try {
+      const d = await chamarApi("/api/equipe/senha", { id });
+      $("pessoa-erro").hidden = true; $("pessoa-campos").hidden = true;
+      $("dlg-pessoa").showModal();
+      mostrarAcesso({ ...d, nome: p.nome || d.nome, email: p.email || d.email }, "senha");
+    } catch (e) { toast(e.message); }
+  }
+  function mostrarAcesso(d, tipo) {
+    const primeiro = String(d.nome || "").trim().split(/\s+/)[0];
+    const texto = `Olá${primeiro ? ", " + primeiro : ""}! ${tipo === "criado" ? "Seu acesso ao radar de obras está pronto." : "Esta é a sua senha provisória nova do radar de obras."}\n\n`
+      + `Endereço: ${location.origin}\nE-mail: ${d.email}\nSenha provisória: ${d.senha}\n\nNo primeiro acesso, o sistema pede para você criar a sua senha.`;
+    $("pessoa-titulo").textContent = tipo === "criado" ? "Acesso criado" : "Senha provisória nova";
+    $("pessoa-pronto").innerHTML = `
+      <p>${tipo === "criado" ? `<b>${esc(d.nome)}</b> já faz parte da equipe.` : `A senha antiga de <b>${esc(d.nome)}</b> deixou de funcionar.`} Envie o acesso para a pessoa:</p>
+      <div class="acesso-caixa">
+        <div><span>Endereço</span><b>${esc(location.origin)}</b></div>
+        <div><span>E-mail</span><b>${esc(d.email)}</b></div>
+        <div><span>Senha provisória</span><b class="mono senha-prov">${esc(d.senha)}</b></div>
+      </div>
+      <div class="linha"><a class="btn primario" href="https://wa.me/?text=${encodeURIComponent(texto)}" target="_blank" rel="noopener noreferrer">Enviar pelo WhatsApp</a>
+        <button class="btn" type="button" data-copiar="${esc(texto)}">Copiar mensagem</button></div>
+      <p class="fraco">A senha aparece só agora. Se ela se perder, gere outra em “Nova senha”, na linha da pessoa.</p>
+      <button class="btn discreto" type="submit" value="ok">Concluir</button>`;
+    $("pessoa-campos").hidden = true; $("pessoa-pronto").hidden = false;
+  }
+  $("pessoa-criar").addEventListener("click", criarPessoa);
+  $("form-pessoa").addEventListener("keydown", (ev) => { if (ev.key === "Enter" && ev.target.matches("#pessoa-nome, #pessoa-email")) { ev.preventDefault(); criarPessoa(); } });
+  $("dlg-pessoa").addEventListener("click", (ev) => { const c = ev.target.closest("[data-copiar]"); if (c) copiar(c); });
+  $("dlg-pessoa").addEventListener("close", () => { $("pessoa-pronto").innerHTML = ""; });
 
   // ------------------------------------------------------------ importação de construtoras (em teste, só admin)
   // O admin envia uma planilha de construtoras (como vem da fábrica) e cada CNPJ é cruzado com as obras
@@ -2144,6 +2270,8 @@
     const emp = t.closest(".linha-emp"); if (emp && !t.closest("select, button, a, input, label")) return abrirEmpresa(emp.dataset.basico);
     const rem = t.closest("[data-remover]"); if (rem) return remover(rem.dataset.remover, rem.dataset.vendedor);
     const cop = t.closest("[data-copiar]"); if (cop) return copiar(cop);
+    if (t.closest("[data-add-pessoa]")) return abrirPessoa();
+    const ns = t.closest("[data-nova-senha]"); if (ns) return novaSenha(ns.dataset.novaSenha);
     if (t.id === "mais") return E.vista === "construtoras" ? desenharMaisEmpresas() : desenharMais();
     const modo = t.closest("[data-modo]");
     if (modo) { E.modo = modo.dataset.modo; gravarModo(E.modo); return renderVista(); }

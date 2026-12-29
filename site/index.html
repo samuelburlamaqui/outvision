@@ -69,7 +69,20 @@
       <div class="aviso info" id="aviso-entrada" hidden></div>
       <div class="aviso erro" id="erro-entrada" hidden></div>
       <button class="btn entrar" type="submit" id="btn-entrar">Entrar</button>
-      <p class="ent-conta">Ainda não tem conta? <b>Fale com o administrador.</b></p>
+      <p class="ent-conta">Ainda não tem conta? <b>Fale com o diretor da sua empresa.</b></p>
+    </form>
+    <!-- primeiro acesso (ou senha provisória nova): a pessoa cria a própria senha antes de entrar -->
+    <form id="form-primeira-senha" class="ent-cartao" autocomplete="off" novalidate hidden>
+      <div><h1>Crie sua senha</h1></div>
+      <p class="sub" id="ps-sub">Você entrou com uma senha provisória. Crie a sua para continuar.</p>
+      <input type="email" id="ps-email" autocomplete="username" hidden>
+      <div class="campo"><label for="ps-senha">Nova senha (mínimo 8 caracteres)</label>
+        <div class="senha-caixa"><input id="ps-senha" type="password" minlength="8" autocomplete="new-password" required>
+          <button class="olho" type="button" id="ps-ver" aria-label="Mostrar senha" aria-pressed="false"><svg class="ico"><use href="#i-olho"/></svg></button></div></div>
+      <div class="campo"><label for="ps-confirma">Repita a nova senha</label><input id="ps-confirma" type="password" minlength="8" autocomplete="new-password" required></div>
+      <div class="aviso erro" id="ps-erro" hidden></div>
+      <button class="btn entrar" type="submit" id="ps-salvar">Salvar e entrar</button>
+      <p class="ent-conta"><button class="link-vermelho" type="button" id="ps-sair">Sair</button></p>
     </form>
   </div>
 </section>
@@ -151,6 +164,22 @@
       <div class="aviso erro" id="erro-senha" hidden></div>
       <button class="btn primario" type="button" id="btn-salvar-senha">Salvar nova senha</button>
     </div>
+  </form>
+</dialog>
+<dialog class="detalhe" id="dlg-pessoa" aria-label="Adicionar pessoa">
+  <form method="dialog" id="form-pessoa">
+    <div class="cab-dialog"><h3 id="pessoa-titulo">Adicionar pessoa</h3><button class="btn discreto" value="cancelar" type="submit" formnovalidate aria-label="Fechar"><svg class="ico"><use href="#i-fechar"/></svg></button></div>
+    <div class="conteudo" id="pessoa-campos">
+      <div class="campo"><label for="pessoa-nome">Nome</label><input id="pessoa-nome" type="text" maxlength="120" autocomplete="off" required></div>
+      <div class="campo"><label for="pessoa-email">E-mail</label><input id="pessoa-email" type="email" maxlength="254" autocomplete="off" required></div>
+      <div class="campo"><label for="pessoa-papel">Papel</label><select id="pessoa-papel">
+        <option value="representante">Representante</option>
+        <option value="diretor">Diretor</option></select>
+        <span class="ajuda-campo">Representante vê só as obras encaminhadas a ele. Diretor vê todas as obras da empresa e cuida da equipe.</span></div>
+      <div class="aviso erro" id="pessoa-erro" hidden></div>
+      <button class="btn primario" type="button" id="pessoa-criar">Criar acesso com senha provisória</button>
+    </div>
+    <div class="conteudo" id="pessoa-pronto" hidden></div>
   </form>
 </dialog>
 <div class="toast" id="toast" hidden></div>

@@ -742,3 +742,18 @@ table.t-eq { min-width: 780px; }
 .num-eq:hover { background: var(--surface-2); }
 .num-eq:focus-visible { outline: 2px solid var(--marca-texto); outline-offset: 1px; }
 .num-eq.alerta-eq { color: var(--warn); background: var(--warn-soft); }
+
+/* equipe: adicionar pessoa e senha provisória */
+.titulo-acao { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; }
+.tag-plataforma { display: inline-block; font-size: 12px; font-weight: 600; color: #5b6177; background: var(--surface-2, #eeece6); border-radius: 999px; padding: 2px 8px; vertical-align: 1px; }
+.acesso-caixa { display: grid; gap: 10px; background: var(--surface-2, #f3f1ea); border: 1px solid var(--line); border-radius: 14px; padding: 14px 16px; }
+.acesso-caixa div { display: grid; gap: 2px; }
+.acesso-caixa span { font-size: 12px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.08em; color: #5b6177; }
+.acesso-caixa b { font-size: 16px; word-break: break-all; }
+.acesso-caixa .senha-prov { font-size: 22px; letter-spacing: 0.06em; }
+#pessoa-pronto .linha { display: flex; gap: 10px; flex-wrap: wrap; }
+#pessoa-pronto .fraco { color: var(--muted); font-size: 14px; margin: 0; }
+select[data-papel] { min-width: 172px; }
+[data-nova-senha] { white-space: nowrap; }
+a.btn, a.btn:hover { text-decoration: none; }
+#pessoa-campos .ajuda-campo { font-size: 13px; color: var(--muted); }
