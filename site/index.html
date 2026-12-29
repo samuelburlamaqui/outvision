@@ -30,6 +30,7 @@
   <symbol id="i-recolher" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="M9 4v16M16 10l-2 2 2 2"/></symbol>
   <symbol id="i-importar" viewBox="0 0 24 24"><path d="M12 15V4M7.5 8.5 12 4l4.5 4.5M4 14v4a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-4"/></symbol>
   <symbol id="i-marca" viewBox="0 0 24 24"><path d="M3.5 12.6V4.5a1 1 0 0 1 1-1h8.1a1 1 0 0 1 .7.3l7.2 7.2a1 1 0 0 1 0 1.4l-8.1 8.1a1 1 0 0 1-1.4 0l-7.2-7.2a1 1 0 0 1-.3-.7z"/><circle cx="8.3" cy="8.3" r="1.6"/></symbol>
+  <symbol id="i-cliente" viewBox="0 0 24 24"><rect x="3.5" y="7" width="17" height="12.5" rx="2"/><path d="M8.5 7V5.5a1.5 1.5 0 0 1 1.5-1.5h4a1.5 1.5 0 0 1 1.5 1.5V7M3.5 12.5h17"/></symbol>
   <symbol id="i-menu" viewBox="0 0 24 24"><path d="M4 7h16M4 12h16M4 17h16"/></symbol>
   <symbol id="i-olho" viewBox="0 0 24 24"><path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12z"/><circle cx="12" cy="12" r="3"/></symbol>
   <symbol id="i-olho-fechado" viewBox="0 0 24 24"><path d="M3 3l18 18M10.6 5.6A9.6 9.6 0 0 1 12 5.5c6 0 9.5 6.5 9.5 6.5a17 17 0 0 1-2.9 3.6M6.3 6.6A16 16 0 0 0 2.5 12S6 18.5 12 18.5c1.6 0 3-.4 4.2-1M9.9 9.9a3 3 0 0 0 4.2 4.2"/></symbol>
@@ -208,6 +209,48 @@
         <button class="btn perigo" type="button" id="marca-excluir" hidden>Excluir marca</button>
         <button class="btn primario" type="button" id="marca-salvar">Salvar</button>
       </div>
+    </div>
+  </form>
+</dialog>
+<dialog class="detalhe" id="dlg-cliente" aria-labelledby="cli-titulo">
+  <form method="dialog" id="form-cliente" novalidate>
+    <div class="cab-dialog"><h3 id="cli-titulo">Adicionar cliente</h3><button class="btn discreto" value="cancelar" type="submit" formnovalidate aria-label="Fechar"><svg class="ico"><use href="#i-fechar"/></svg></button></div>
+    <div class="conteudo">
+      <div class="linha">
+        <div class="campo"><label for="cli-cnpj">CNPJ</label><input id="cli-cnpj" type="text" maxlength="18" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="00.000.000/0000-00" required></div>
+        <div class="campo"><label for="cli-tipo">Tipo</label><select id="cli-tipo"></select></div>
+      </div>
+      <div class="aviso" id="cli-aviso" hidden></div>
+      <div class="linha">
+        <div class="campo largo"><label for="cli-razao">Razão social</label><input id="cli-razao" type="text" maxlength="200" autocomplete="off" required></div>
+        <div class="campo"><label for="cli-fantasia">Nome fantasia</label><input id="cli-fantasia" type="text" maxlength="200" autocomplete="off"></div>
+      </div>
+      <div class="linha">
+        <div class="campo"><label for="cli-email">E-mail da empresa</label><input id="cli-email" type="email" maxlength="254" autocomplete="off"></div>
+        <div class="campo"><label for="cli-telefone">Telefone da empresa</label><input id="cli-telefone" type="tel" maxlength="30" autocomplete="off"></div>
+      </div>
+      <fieldset class="campo sem-borda"><legend class="rotulo">Endereço</legend>
+        <div class="linha">
+          <div class="campo cep"><label for="cli-cep">CEP</label><input id="cli-cep" type="text" inputmode="numeric" maxlength="9" autocomplete="off" placeholder="66000-000"></div>
+          <div class="campo largo"><label for="cli-logradouro">Rua / avenida</label><input id="cli-logradouro" type="text" maxlength="200" autocomplete="off"></div>
+          <div class="campo numero"><label for="cli-numero">Número</label><input id="cli-numero" type="text" maxlength="20" autocomplete="off"></div>
+        </div>
+        <div class="linha">
+          <div class="campo"><label for="cli-complemento">Complemento</label><input id="cli-complemento" type="text" maxlength="120" autocomplete="off"></div>
+          <div class="campo"><label for="cli-bairro">Bairro</label><input id="cli-bairro" type="text" maxlength="120" autocomplete="off"></div>
+          <div class="campo"><label for="cli-municipio">Município</label><input id="cli-municipio" type="text" maxlength="120" autocomplete="off"></div>
+          <div class="campo uf"><label for="cli-uf">UF</label><select id="cli-uf"></select></div>
+        </div>
+        <span class="ajuda-campo">Com o CEP, o endereço se completa sozinho.</span>
+      </fieldset>
+      <fieldset class="campo sem-borda"><legend class="rotulo">Contatos</legend>
+        <div id="cli-contatos" class="contatos-form"></div>
+        <button class="btn discreto add-contato" type="button" data-add-contato>+ Adicionar contato</button>
+      </fieldset>
+      <div class="campo" id="cli-dono-campo" hidden><label for="cli-dono">Responsável</label><select id="cli-dono"></select>
+        <span class="ajuda-campo">Quem cuida deste cliente. Só o diretor escolhe; o representante fica sempre como responsável dos clientes que cadastra.</span></div>
+      <div class="aviso erro" id="cli-erro" hidden></div>
+      <div class="acoes-marca"><button class="btn primario" type="button" id="cli-salvar">Salvar cliente</button></div>
     </div>
   </form>
 </dialog>

@@ -89,7 +89,7 @@ button, input, select, textarea { font: inherit; color: inherit; }
 .btn:disabled { opacity: 0.55; cursor: progress; }
 .campo { display: grid; gap: 6px; min-width: 0; }
 .campo label, .rotulo { font-size: 12px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.08em; color: var(--muted); }
-input[type="search"], input[type="email"], input[type="password"], input[type="text"], input[type="date"], input[type="number"], select, textarea {
+input[type="search"], input[type="email"], input[type="password"], input[type="text"], input[type="date"], input[type="number"], input[type="tel"], select, textarea {
   background: var(--surface); border: 1px solid var(--line-forte); border-radius: var(--r-ctrl); padding: 10px 14px; min-height: 48px; width: 100%;
 }
 input:focus, select:focus, textarea:focus { outline: none; border-color: var(--navy); box-shadow: var(--anel); }
@@ -813,4 +813,47 @@ fieldset.sem-borda > legend { padding: 0; margin-bottom: 10px; }
   .t-marcas td.n::before { content: attr(data-rot) ": "; color: var(--muted); }
   .t-marcas .col-ativa { grid-column: 1 / -1; }
   .t-marcas .col-ativa .toggle { min-height: 32px; }
+}
+/* clientes */
+.t-clientes th[scope="row"] small, .t-clientes td small { display: block; color: var(--muted); font-weight: 400; font-size: 13px; margin-top: 2px; text-transform: none; letter-spacing: 0; }
+.t-clientes td small { white-space: nowrap; }
+.t-clientes th[scope="row"] { text-transform: none; letter-spacing: 0; font-size: 15px; color: var(--fg); }
+.cli-nome { font-weight: 600; }
+.linha-cli { cursor: pointer; }
+.linha-cli:hover, .linha-cli.selecionada { background: var(--surface-2); }
+.tag-tipo { display: inline-block; font-size: 13px; font-weight: 500; padding: 4px 10px; border-radius: 8px; background: var(--surface-2); color: var(--fg); white-space: nowrap; }
+.acoes-cli { display: flex; gap: 10px; flex-wrap: wrap; }
+.dados-cli, .contatos-cli { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+.dados-cli li, .contatos-cli li { overflow-wrap: anywhere; }
+.contatos-cli li { display: grid; gap: 2px; padding: 10px 12px; background: var(--surface-2); border-radius: 12px; }
+.contatos-cli .meios { display: flex; flex-wrap: wrap; gap: 4px 14px; font-size: 14px; }
+.cli-painel a { color: var(--marca-texto); }
+.transferir { align-items: end; }
+.transferir .campo { flex: 1 1 200px; }
+#dlg-cliente { width: min(860px, calc(100vw - 24px)); overflow: auto; }
+.contatos-form { display: grid; gap: 10px; }
+.contato-linha .campo { min-width: 0; }
+.contato-linha input { width: 100%; min-width: 0; }
+.contato-linha { display: grid; grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr) minmax(0, 1fr) minmax(0, 1.3fr) auto; gap: 8px; align-items: end; padding: 10px; border: 1px solid var(--line); border-radius: 12px; }
+.contato-linha .k-remover { min-height: 44px; }
+.add-contato { justify-self: start; padding-inline: 4px; }
+.linha > .campo.cep { flex: 0 1 140px; }
+.linha > .campo.numero { flex: 0 1 110px; }
+.linha > .campo.uf { flex: 0 1 90px; }
+button.link { background: none; border: 0; padding: 0; font: inherit; color: inherit; text-decoration: underline; cursor: pointer; }
+@media (max-width: 700px) {
+  .contato-linha { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+  .contato-linha .campo:first-child { grid-column: 1 / -1; }
+  .contato-linha .k-remover { grid-column: 2; justify-self: end; }
+}
+@media (max-width: 1099px) {
+  .t-clientes thead { display: none; }
+  .t-clientes, .t-clientes tbody { display: block; width: 100%; min-width: 0; }
+  .t-clientes tr { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 6px 16px; padding: 14px 16px; border-bottom: 1px solid var(--line); }
+  .t-clientes tr:last-child { border-bottom: 0; }
+  .t-clientes th, .t-clientes td { display: block; padding: 0; border: 0; text-align: left; }
+  .t-clientes td[data-rot="Tipo"] { grid-column: 2; grid-row: 1; justify-self: end; }
+  .t-clientes td:not([data-rot="Tipo"]) { grid-column: 1 / -1; font-size: 14px; }
+  .t-clientes td[data-rot]:not([data-rot="Tipo"])::before { content: attr(data-rot) ": "; color: var(--muted); }
+  .t-clientes td small { display: inline; margin-left: 6px; }
 }

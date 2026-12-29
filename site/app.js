@@ -65,7 +65,15 @@
   const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
   const dataBR = (iso) => (iso ? iso.slice(8, 10) + "/" + iso.slice(5, 7) + "/" + iso.slice(0, 4) : "–");
   const ico = (n) => `<svg class="ico" aria-hidden="true"><use href="#i-${n}"/></svg>`;
-  const fmtCnpj = (s) => (/^\d{14}$/.test(s || "") ? `${s.slice(0, 2)}.${s.slice(2, 5)}.${s.slice(5, 8)}/${s.slice(8, 12)}-${s.slice(12)}` : s || "");
+  const fmtCnpj = (s) => (/^[0-9A-Z]{12}\d{2}$/.test(s || "") ? `${s.slice(0, 2)}.${s.slice(2, 5)}.${s.slice(5, 8)}/${s.slice(8, 12)}-${s.slice(12)}` : s || "");
+  const limparCnpj = (s) => String(s || "").toUpperCase().replace(/[^0-9A-Z]/g, "");
+  // CNPJ válido: os 12 primeiros podem ter letras (CNPJ alfanumérico, a partir de jul/2026); o banco confere de novo
+  function cnpjValido(c) {
+    if (!/^[0-9A-Z]{12}\d{2}$/.test(c) || /^(.)\1{13}$/.test(c)) return false;
+    const v = [...c].map((ch) => ch.charCodeAt(0) - 48);
+    const dv = (pesos) => { const r = pesos.reduce((a, p, i) => a + v[i] * p, 0) % 11; return r < 2 ? 0 : 11 - r; };
+    return dv([5, 4, 3, 2, 9, 8, 7, 6, 5, 4, 3, 2]) === v[12] && dv([6, 5, 4, 3, 2, 9, 8, 7, 6, 5, 4, 3, 2]) === v[13];
+  }
   const fmtCnpjsNoTexto = (t) => (t || "").replace(/\b\d{14}\b/g, fmtCnpj);
   const fmtCno = (s) => (s && s.length === 12 ? `${s.slice(0, 2)}.${s.slice(2, 5)}.${s.slice(5, 10)}/${s.slice(10)}` : s);
   const HOJE = new Date(); HOJE.setHours(0, 0, 0, 0);
@@ -114,7 +122,7 @@
 
   // ------------------------------------------------------------ estado
   const E = {
-    sb: null, eu: null, perfis: [], marcas: [], marcasSemBanco: false, obras: new Map(), enc: [], acomp: new Map(), notas: new Map(),
+    sb: null, eu: null, perfis: [], marcas: [], marcasSemBanco: false, clientes: new Map(), cliPorBasico: new Map(), clientesSemBanco: false, obras: new Map(), enc: [], acomp: new Map(), notas: new Map(),
     vista: "", filtros: {}, lista: [], mostradas: 0, baseNova: null, modo: lerModo(),
     links: new Map(), empresas: new Map(), salvas: new Set(), construtoras: new Map(), temEmpresas: false,
   };
@@ -195,6 +203,7 @@
       paginar(() => sb.from("anotacoes").select("cno").order("cno")),
     ]);
     E.perfis = perfis; E.enc = enc;
+    await carregarClientes();
     E.acomp = new Map(acomp.map((a) => [a.cno + "|" + a.vendedor_id, a]));
     E.notas = new Map(); notas.forEach((n) => E.notas.set(n.cno, (E.notas.get(n.cno) || 0) + 1));
 
@@ -414,7 +423,7 @@
   function rota() {
     if (!E.eu) return;
     let v = (location.hash || "").replace("#", "");
-    if (!["todas", "minhas", "construtoras", "importacao", "insights", "marcas", "equipe"].includes(v) || (!ehAdmin() && ["todas", "importacao", "insights", "marcas", "equipe"].includes(v))) v = ehAdmin() ? "todas" : "minhas";
+    if (!["todas", "minhas", "construtoras", "clientes", "importacao", "insights", "marcas", "equipe"].includes(v) || (!ehAdmin() && ["todas", "importacao", "insights", "marcas", "equipe"].includes(v))) v = ehAdmin() ? "todas" : "minhas";
     E.vista = v;
     if (location.hash.replace("#", "") !== v) history.replaceState(null, "", "#" + v);
     renderAbas();
@@ -427,11 +436,12 @@
     if (ehAdmin()) abas.push(["todas", "Todas as obras", [...E.obras.values()].filter((o) => o.recorte).length]);
     abas.push(["minhas", "Minhas obras", minhas]);
     abas.push(["construtoras", "Construtoras", E.construtoras.size]);
+    abas.push(["clientes", "Clientes", E.clientes.size]);
     if (ehAdmin()) abas.push(["importacao", "Importação", null]);
     if (ehAdmin()) abas.push(["insights", "Insights", null]);
     if (ehAdmin()) abas.push(["marcas", "Marcas", E.marcas.filter((m) => m.ativa).length]);
     if (ehAdmin()) abas.push(["equipe", "Equipe", E.perfis.length]);
-    const ICO_MENU = { todas: "radar", minhas: "pin", construtoras: "predio", importacao: "importar", insights: "grafico", marcas: "marca", equipe: "equipe" };
+    const ICO_MENU = { todas: "radar", minhas: "pin", construtoras: "predio", clientes: "cliente", importacao: "importar", insights: "grafico", marcas: "marca", equipe: "equipe" };
     $("abas").innerHTML = abas.map(([id, rot, n]) =>
       `<a href="#${id}" ${E.vista === id ? 'aria-current="page"' : ""}>${ico(ICO_MENU[id])}<span>${esc(rot)}</span>${n == null ? "" : `<span class="cont">${nf.format(n)}</span>`}</a>`).join("");
     const [tit, sub] = TITULOS[E.vista] ? TITULOS[E.vista](ehAdmin()) : ["", ""];
@@ -444,6 +454,7 @@
     todas: () => ["Obras no radar", "Obras prontas para prospectar."],
     minhas: () => ["Minhas obras", "Obras encaminhadas para você, com a etapa e a próxima ação."],
     construtoras: () => ["Construtoras", "Empresas responsáveis pelas obras, com as que estão na janela agora."],
+    clientes: (adm) => ["Clientes", adm ? "Os clientes da empresa, com contatos e responsável." : "Os seus clientes, com contatos."],
     importacao: () => ["Importação de construtoras", "Em teste: cruze uma planilha de construtoras com as obras ativas de cada CNPJ."],
     insights: () => ["Insights", "Demanda prevista por marca, mercado e mapa das obras."],
     marcas: () => ["Marcas", "As marcas que a empresa representa, com a janela de compra na obra e a comissão."],
@@ -514,6 +525,7 @@
     const c = $("conteudo");
     if (E.vista === "equipe") return renderEquipe();
     if (E.vista === "marcas") return renderMarcas();
+    if (E.vista === "clientes") return renderClientes();
     if (E.vista === "construtoras") return renderConstrutoras();
     if (E.vista === "insights") return renderInsights();
     if (E.vista === "importacao") return renderImportacao();
@@ -851,7 +863,7 @@
   }
   // abre a ficha da empresa no CNPJá (site público de consulta de CNPJ), numa nova aba
   function linkCnpja(cnpj) {
-    const n = String(cnpj || "").replace(/\D/g, "");
+    const n = limparCnpj(cnpj);
     return n.length === 14 ? `<a class="copiar" href="https://cnpja.com/office/${n}" target="_blank" rel="noopener noreferrer">Ver no CNPJá ↗</a>` : "";
   }
   async function copiar(btn) {
@@ -892,6 +904,7 @@
     const d = $("detalhe");
     if (d.dataset.cno) return abrirDetalhe(d.dataset.cno, d.dataset.voltar || null);
     if (d.dataset.basico) return abrirEmpresa(d.dataset.basico);
+    if (d.dataset.cliente) return abrirCliente(d.dataset.cliente);
   }
 
   // ------------------------------------------------------------ painel de detalhes e anotações
@@ -1184,12 +1197,12 @@
         <section><h4>Cidades</h4><p style="margin:0">${esc(c.cidades.map(titulo).join(", "))}</p></section>
         <section><h4>Equipe atendendo</h4><p style="margin:0">${c.equipe.length ? esc(c.equipe.join(", ")) : "Nenhuma obra desta construtora encaminhada ainda."}</p></section>
         <section><h4>Obras no radar (${c.n})</h4><div class="obras-mini">${obras.map(linhaMini).join("")}</div></section>
-        <p class="fraco" style="margin:0">Telefone e e-mail entram aqui na próxima etapa (consulta de CNPJ).</p>
+        ${botaoClienteDaConstrutora(basico, c.nome)}
       </div>`;
     dlg.dataset.cno = "";
     dlg.dataset.voltar = "";
     dlg.dataset.lista = "";
-    dlg.dataset.basico = basico;
+    dlg.dataset.basico = basico; dlg.dataset.cliente = "";
     abrirPainel(dlg);
     marcarSelecionada(basico, "basico");
   }
@@ -1805,6 +1818,315 @@
         <tbody>${pessoas.map((x) => `<tr><th scope="row"><button type="button" class="link-cidade" data-eq-quadro="${esc(x.p.id)}">${esc(x.p.nome || x.p.email)}</button></th>${grupos.map(([k, r, t]) => cel(x, k, r, t)).join("")}</tr>`).join("")}</tbody>
       </table></div></section>`;
   }
+  // ------------------------------------------------------------ clientes (B2)
+  const TIPOS_CLIENTE = [["construtora", "Construtora"], ["clinica", "Clínica"], ["cliente_final", "Cliente final"], ["outro", "Outros"]];
+  const nomeTipo = (t) => (TIPOS_CLIENTE.find((x) => x[0] === t) || [t, t])[1];
+  const CLIENTE_COLS = "id,cnpj,razao_social,nome_fantasia,tipo,email,telefone,cep,logradouro,numero,complemento,bairro,municipio,uf,dono_id,criado_por,criado_em,atualizado_em";
+  const CONTATO_COLS = "id,cliente_id,nome,cargo,telefone,email";
+  async function carregarClientes() {
+    try {
+      const [cli, con] = await Promise.all([
+        paginar(() => E.sb.from("clientes").select(CLIENTE_COLS).order("id")),
+        paginar(() => E.sb.from("cliente_contatos").select(CONTATO_COLS).order("id"))]);
+      E.clientes = new Map(cli.map((c) => [c.id, { ...c, contatos: [] }]));
+      con.forEach((k) => { const c = E.clientes.get(k.cliente_id); if (c) c.contatos.push(k); });
+      E.clientesSemBanco = false;
+    } catch (e) {
+      // cadastro de clientes ainda não instalado no banco (logo depois de publicar)
+      console.warn("clientes:", e.message || e);
+      E.clientes = new Map(); E.clientesSemBanco = true;
+    }
+    indexarClientes();
+  }
+  function indexarClientes() {
+    E.cliPorBasico = new Map();
+    E.clientes.forEach((c) => {
+      const b = c.cnpj.slice(0, 8);
+      if (!E.cliPorBasico.has(b)) E.cliPorBasico.set(b, []);
+      E.cliPorBasico.get(b).push(c);
+      c.nomeVer = c.nome_fantasia || titulo(c.razao_social);
+      c.busca = sem([c.razao_social, c.nome_fantasia, c.cnpj, fmtCnpj(c.cnpj), c.municipio, c.bairro, c.email, c.telefone,
+        ...c.contatos.flatMap((k) => [k.nome, k.cargo, k.email, k.telefone])].join(" "));
+    });
+  }
+  const obrasDoCliente = (c) => { const k = E.construtoras.get(c.cnpj.slice(0, 8)); return k ? k.lista : []; };
+  const soDigitos = (s) => String(s || "").replace(/\D/g, "");
+  const linkWhats = (tel) => { let d = soDigitos(tel); if (d.length < 10) return ""; if (d.length <= 11) d = "55" + d; return `https://wa.me/${d}`; };
+  function enderecoCliente(c) {
+    const l1 = [c.logradouro, c.numero].filter(Boolean).join(", ") + (c.complemento ? ` - ${c.complemento}` : "");
+    const cid = [c.municipio, c.uf].filter(Boolean).join("/");
+    return [l1, c.bairro, cid, c.cep ? "CEP " + c.cep.slice(0, 5) + "-" + c.cep.slice(5) : ""].filter(Boolean).join(" · ");
+  }
+  function filtrosClientes() { return (E.filtros.clientes = E.filtros.clientes || { busca: "", tipo: "", dono: "", ordem: "nome" }); }
+  function listaClientes() {
+    const f = filtrosClientes(), q = sem(f.busca).trim();
+    const l = [...E.clientes.values()].filter((c) => (!f.tipo || c.tipo === f.tipo) && (!f.dono || c.dono_id === f.dono) && (!q || q.split(/\s+/).every((p) => c.busca.includes(p))));
+    return l.sort(f.ordem === "recentes" ? (a, b) => String(b.criado_em).localeCompare(String(a.criado_em)) : (a, b) => a.nomeVer.localeCompare(b.nomeVer, "pt-BR"));
+  }
+  function renderClientes() {
+    const f = filtrosClientes(), adm = ehAdmin(), todos = [...E.clientes.values()];
+    const conta = (fn) => todos.reduce((m, c) => { const k = fn(c); m[k] = (m[k] || 0) + 1; return m; }, {});
+    const porTipo = conta((c) => c.tipo), porDono = conta((c) => c.dono_id);
+    $("conteudo").innerHTML = `
+      ${E.clientesSemBanco ? `<div class="aviso erro">O cadastro de clientes está sendo instalado. Recarregue a página em alguns minutos.</div>` : ""}
+      <section class="painel" aria-label="Filtros dos clientes">
+        <div class="linha">
+          <div class="campo largo"><label for="c-busca">Buscar</label><input id="c-busca" type="search" placeholder="Nome, CNPJ, cidade, contato…" value="${esc(f.busca)}" autocomplete="off"></div>
+          <div class="campo"><label for="c-tipo">Tipo</label><select id="c-tipo"><option value="">Todos</option>${TIPOS_CLIENTE.map(([v, n]) => `<option value="${v}" ${f.tipo === v ? "selected" : ""}>${n} (${porTipo[v] || 0})</option>`).join("")}</select></div>
+          ${adm ? `<div class="campo"><label for="c-dono">Responsável</label><select id="c-dono"><option value="">Todos</option>${E.perfis.filter((p) => porDono[p.id] || p.ativo).map((p) => `<option value="${esc(p.id)}" ${f.dono === p.id ? "selected" : ""}>${esc(p.nome || p.email)} (${porDono[p.id] || 0})</option>`).join("")}</select></div>` : ""}
+          <div class="campo"><label for="c-ordem">Ordenar por</label><select id="c-ordem"><option value="nome" ${f.ordem === "nome" ? "selected" : ""}>Nome</option><option value="recentes" ${f.ordem === "recentes" ? "selected" : ""}>Cadastro mais recente</option></select></div>
+        </div>
+      </section>
+      <div class="titulo-acao"><p class="resumo" id="c-qtd"></p>
+        <button class="btn primario" type="button" data-add-cliente ${E.clientesSemBanco ? "disabled" : ""}>Adicionar cliente</button></div>
+      <div id="grade"></div>
+      <div class="explica">
+        <b>Como funciona</b>
+        <p>Cliente é sempre uma empresa com <b>CNPJ</b>; CPF não é aceito. Cada CNPJ só pode ser cliente uma vez na empresa.</p>
+        <p>Quem cadastra o cliente fica como <b>responsável</b> por ele. ${adm ? "Como diretor, você vê todos os clientes da empresa e pode passar um cliente para outra pessoa da equipe." : "Você vê só os seus clientes. Para passar um cliente para outra pessoa, fale com o diretor."}</p>
+      </div>`;
+    aplicarClientes();
+  }
+  function aplicarClientes() {
+    const l = listaClientes(), adm = ehAdmin(), tot = E.clientes.size;
+    $("c-qtd").innerHTML = `<b class="num">${nf.format(l.length)}</b> ${l.length === 1 ? "cliente" : "clientes"}${l.length !== tot ? ` de ${nf.format(tot)}` : ""}`;
+    if (!tot) { $("grade").innerHTML = `<div class="painel vazio-marcas">Nenhum cliente ainda. Toque em <b>Adicionar cliente</b> para começar, ou abra uma construtora e toque em <b>Cadastrar como cliente</b>.</div>`; return; }
+    if (!l.length) { $("grade").innerHTML = `<div class="painel vazio-marcas">Nenhum cliente com esses filtros.</div>`; return; }
+    $("grade").innerHTML = `<div class="tabela"><table class="t-clientes">
+      <thead><tr><th>Cliente</th><th>Tipo</th><th>Cidade</th><th>Contato</th><th class="n" title="Obras desta empresa no radar">Obras</th>${adm ? "<th>Responsável</th>" : ""}</tr></thead>
+      <tbody>${l.map((c) => {
+        const k = c.contatos[0], n = obrasDoCliente(c).length;
+        return `<tr class="linha-cli" data-cliente="${c.id}" tabindex="0" role="button" aria-label="Abrir ${esc(c.nomeVer)}">
+          <th scope="row"><span class="cli-nome">${esc(c.nomeVer)}</span><small>${c.nome_fantasia ? esc(titulo(c.razao_social)) + " · " : ""}<span class="mono">${esc(fmtCnpj(c.cnpj))}</span></small></th>
+          <td data-rot="Tipo"><span class="tag-tipo">${esc(nomeTipo(c.tipo))}</span></td>
+          <td data-rot="Cidade">${c.municipio ? esc(titulo(c.municipio)) + (c.uf ? " · " + esc(c.uf) : "") : `<span class="fraco">—</span>`}</td>
+          <td data-rot="Contato">${k ? `${esc(k.nome)}${k.cargo ? ` <span class="fraco">· ${esc(k.cargo)}</span>` : ""}${c.contatos.length > 1 ? ` <span class="fraco">+${c.contatos.length - 1}</span>` : ""}${k.telefone ? `<small>${esc(k.telefone)}</small>` : ""}` : `<span class="fraco">sem contato</span>`}</td>
+          <td class="n" data-rot="Obras no radar">${n ? nf.format(n) : `<span class="fraco">—</span>`}</td>
+          ${adm ? `<td data-rot="Responsável">${esc(nomeDe(c.dono_id))}</td>` : ""}
+        </tr>`;
+      }).join("")}</tbody></table></div>`;
+  }
+  function abrirCliente(id) {
+    const c = E.clientes.get(Number(id));
+    if (!c) return;
+    const adm = ehAdmin(), obras = [...obrasDoCliente(c)].sort(prioridade), end = enderecoCliente(c);
+    const emp = E.empresas.get(c.cnpj.slice(0, 8));
+    const pessoasAtivas = E.perfis.filter((p) => p.ativo);
+    const dlg = $("detalhe");
+    dlg.innerHTML = `
+      <div class="cab-dialog"><h3>${esc(c.nomeVer)}</h3><button class="btn discreto" type="button" data-fechar aria-label="Fechar">${ico("fechar")}</button></div>
+      <div class="conteudo cli-painel">
+        <div class="resp">${c.nome_fantasia ? `<span class="nome">${esc(titulo(c.razao_social))}</span>` : ""}<span class="cnpj"><span class="mono">${esc(fmtCnpj(c.cnpj))}</span><button type="button" class="copiar" data-copiar="${esc(fmtCnpj(c.cnpj))}">Copiar CNPJ</button>${linkCnpja(c.cnpj)}</span></div>
+        <div class="tipos"><span class="tag-tipo">${esc(nomeTipo(c.tipo))}</span><span class="fraco">Responsável: <b>${esc(nomeDe(c.dono_id))}</b></span></div>
+        <div class="acoes-cli"><button class="btn" type="button" data-editar-cliente="${c.id}">Editar</button>
+          ${adm ? `<button class="btn perigo" type="button" data-excluir-cliente="${c.id}">Excluir</button>` : ""}</div>
+        <section><h4>Empresa</h4>
+          <ul class="dados-cli">
+            ${c.telefone ? `<li><a href="tel:${esc(soDigitos(c.telefone))}">${esc(c.telefone)}</a>${linkWhats(c.telefone) ? ` · <a href="${linkWhats(c.telefone)}" target="_blank" rel="noopener">WhatsApp</a>` : ""}</li>` : ""}
+            ${c.email ? `<li><a href="mailto:${esc(c.email)}">${esc(c.email)}</a></li>` : ""}
+            ${end ? `<li>${esc(end)} · <a href="https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(end)}" target="_blank" rel="noopener">Abrir no mapa</a></li>` : ""}
+            ${!c.telefone && !c.email && !end ? `<li class="fraco">Sem telefone, e-mail ou endereço. Toque em Editar para completar.</li>` : ""}
+          </ul></section>
+        <section><h4>Contatos (${c.contatos.length})</h4>
+          ${c.contatos.length ? `<ul class="contatos-cli">${c.contatos.map((k) => `<li><span><b>${esc(k.nome)}</b>${k.cargo ? ` <span class="fraco">· ${esc(k.cargo)}</span>` : ""}</span>
+            <span class="meios">${k.telefone ? `<a href="tel:${esc(soDigitos(k.telefone))}">${esc(k.telefone)}</a>${linkWhats(k.telefone) ? `<a href="${linkWhats(k.telefone)}" target="_blank" rel="noopener">WhatsApp</a>` : ""}` : ""}${k.email ? `<a href="mailto:${esc(k.email)}">${esc(k.email)}</a>` : ""}</span></li>`).join("")}</ul>`
+            : `<p class="fraco" style="margin:0">Nenhum contato. Toque em Editar para incluir.</p>`}</section>
+        ${adm ? `<section><h4>Responsável</h4><div class="linha transferir">
+          <div class="campo"><label for="cli-dono">Passar para</label><select id="cli-dono">${pessoasAtivas.map((p) => `<option value="${esc(p.id)}" ${p.id === c.dono_id ? "selected" : ""}>${esc(p.nome || p.email)}${p.id === c.dono_id ? " (atual)" : ""}</option>`).join("")}</select></div>
+          <button class="btn" type="button" data-transferir-cliente="${c.id}">Transferir</button></div></section>` : ""}
+        <section><h4>Obras desta empresa no radar (${obras.length})</h4>
+          ${obras.length ? `<div class="obras-mini">${obras.map(linhaMini).join("")}</div>`
+            : `<p class="fraco" style="margin:0">${emp && emp.obras_total ? `Nenhuma obra no radar agora. No CNO há ${nf.format(emp.obras_total)} obras desta empresa ${noEstado(true)}.` : "Nenhuma obra desta empresa no radar agora."}</p>`}</section>
+        <p class="fraco" style="margin:0;font-size:13px">Cadastrado${c.criado_por ? ` por ${esc(nomeDe(c.criado_por))}` : ""} em ${new Date(c.criado_em).toLocaleDateString("pt-BR")}.</p>
+      </div>`;
+    dlg.dataset.cno = ""; dlg.dataset.voltar = ""; dlg.dataset.lista = ""; dlg.dataset.basico = ""; dlg.dataset.cliente = String(c.id);
+    abrirPainel(dlg);
+    marcarSelecionada(String(c.id), "cliente");
+  }
+  // ---- cadastro e edição
+  let cliEditando = null, cliChecado = { cnpj: "", dono: null };
+  const UF_OPCOES = () => Object.keys(ESTADOS).sort().map((u) => `<option value="${u}">${u}</option>`).join("");
+  function linhaContato(k) {
+    k = k || {};
+    return `<div class="contato-linha" data-contato-id="${k.id || ""}">
+      <div class="campo"><label>Nome</label><input type="text" class="k-nome" maxlength="120" value="${esc(k.nome || "")}" autocomplete="off"></div>
+      <div class="campo"><label>Cargo</label><input type="text" class="k-cargo" maxlength="80" value="${esc(k.cargo || "")}" placeholder="Ex.: engenheiro, compras" autocomplete="off"></div>
+      <div class="campo"><label>Telefone</label><input type="tel" class="k-telefone" maxlength="30" value="${esc(k.telefone || "")}" autocomplete="off"></div>
+      <div class="campo"><label>E-mail</label><input type="email" class="k-email" maxlength="254" value="${esc(k.email || "")}" autocomplete="off"></div>
+      <button type="button" class="btn discreto k-remover" data-remover-contato aria-label="Tirar este contato">${ico("fechar")}</button></div>`;
+  }
+  function abrirFormCliente(id, pre) {
+    const c = id ? E.clientes.get(Number(id)) : null;
+    cliEditando = c; cliChecado = { cnpj: "", dono: null };
+    const v = c || { cnpj: "", razao_social: "", nome_fantasia: "", tipo: "construtora", email: "", telefone: "", cep: "", logradouro: "", numero: "", complemento: "", bairro: "", municipio: "", uf: umEstado() || "", ...(pre || {}) };
+    $("cli-titulo").textContent = c ? `Editar ${c.nomeVer}` : "Adicionar cliente";
+    $("cli-cnpj").value = v.cnpj ? fmtCnpj(v.cnpj) : "";
+    $("cli-razao").value = v.razao_social || ""; $("cli-fantasia").value = v.nome_fantasia || "";
+    $("cli-tipo").innerHTML = TIPOS_CLIENTE.map(([t, n]) => `<option value="${t}" ${v.tipo === t ? "selected" : ""}>${n}</option>`).join("");
+    $("cli-email").value = v.email || ""; $("cli-telefone").value = v.telefone || "";
+    $("cli-cep").value = v.cep ? v.cep.slice(0, 5) + "-" + v.cep.slice(5) : "";
+    ["logradouro", "numero", "complemento", "bairro"].forEach((k) => ($("cli-" + k).value = v[k] || ""));
+    $("cli-municipio").value = v.municipio ? titulo(v.municipio) : "";
+    $("cli-uf").innerHTML = `<option value="">—</option>${UF_OPCOES()}`; $("cli-uf").value = v.uf || "";
+    $("cli-contatos").innerHTML = (c && c.contatos.length ? c.contatos : [null]).map(linhaContato).join("");
+    const adm = ehAdmin();
+    $("cli-dono-campo").hidden = !adm;
+    if (adm) $("cli-dono").innerHTML = E.perfis.filter((p) => p.ativo || (c && p.id === c.dono_id)).map((p) => `<option value="${esc(p.id)}" ${(c ? c.dono_id : E.eu.id) === p.id ? "selected" : ""}>${esc(p.nome || p.email)}${p.id === E.eu.id ? " (você)" : ""}</option>`).join("");
+    $("cli-erro").hidden = true; $("cli-aviso").hidden = true; $("cli-aviso").innerHTML = "";
+    $("dlg-cliente").showModal(); $("dlg-cliente").scrollTop = 0;
+    setTimeout(() => (c ? $("cli-razao") : $("cli-cnpj")).focus(), 50);
+    if (v.cnpj) conferirCnpj();
+  }
+  // ao digitar o CNPJ: avisa se é CPF, se já é cliente e preenche a razão social pela base do CNO
+  let tCnpj;
+  async function conferirCnpj() {
+    const cnpj = limparCnpj($("cli-cnpj").value), aviso = $("cli-aviso");
+    const mostra = (h, tipo) => { aviso.innerHTML = h; aviso.className = "aviso " + (tipo || ""); aviso.hidden = !h; };
+    cliChecado = { cnpj: "", dono: null };
+    if (/^\d{11}$/.test(cnpj)) return mostra("Isso parece um CPF. Cliente precisa ser uma empresa com CNPJ.", "erro");
+    if (cnpj.length < 14) return mostra("");
+    if (!cnpjValido(cnpj)) return mostra("Confira o CNPJ: os dígitos finais não batem.", "erro");
+    if (cliEditando && cliEditando.cnpj === cnpj) { cliChecado = { cnpj, dono: null }; return mostra(""); }
+    const basico = cnpj.slice(0, 8);
+    let emp = E.empresas.get(basico);
+    try {
+      const [{ data: ja }, r] = await Promise.all([E.sb.rpc("cliente_do_cnpj", { p_cnpj: cnpj }),
+        emp ? Promise.resolve(null) : E.sb.from("empresas_resumo").select("cnpj_basico,nome,obras_total").eq("cnpj_basico", basico)]);
+      if (limparCnpj($("cli-cnpj").value) !== cnpj) return; // mudou enquanto consultava
+      if (r && r.data && r.data[0]) emp = r.data[0];
+      const dono = Array.isArray(ja) && ja[0];
+      cliChecado = { cnpj, dono: dono || null };
+      if (dono) {
+        const visivel = E.clientes.get(Number(dono.id));
+        return mostra(visivel ? `Esse CNPJ já é cliente: <button type="button" class="link" data-abrir-cliente="${dono.id}">abrir ${esc(visivel.nomeVer)}</button>.`
+          : `Esse CNPJ já é cliente da empresa, com ${esc(dono.dono_nome || "outra pessoa")} como responsável. Para passar para você, fale com o diretor.`, "erro");
+      }
+      if (emp && emp.nome) {
+        if (!$("cli-razao").value.trim() && !/^CNPJ /.test(emp.nome)) $("cli-razao").value = titulo(emp.nome);
+        return mostra(`Empresa encontrada na base do CNO${emp.obras_total ? `, com ${nf.format(emp.obras_total)} obra${emp.obras_total === 1 ? "" : "s"} ${noEstado(true)}` : ""}.`, "ok");
+      }
+      mostra("");
+    } catch (e) { console.warn(e); }
+  }
+  // CEP: completa o endereço pelo ViaCEP (serviço público dos Correios), só nos campos vazios
+  let ultimoCep = "";
+  async function buscarCep() {
+    const cep = soDigitos($("cli-cep").value);
+    if (cep.length !== 8 || cep === ultimoCep) return;
+    ultimoCep = cep;
+    try {
+      const ctl = new AbortController(), t = setTimeout(() => ctl.abort(), 6000);
+      const r = await fetch(`https://viacep.com.br/ws/${cep}/json/`, { signal: ctl.signal }); clearTimeout(t);
+      const d = await r.json();
+      if (!d || d.erro) return;
+      const pode = (id, v) => { if (v && !$(id).value.trim()) $(id).value = v; };
+      pode("cli-logradouro", d.logradouro); pode("cli-bairro", d.bairro); pode("cli-municipio", d.localidade);
+      if (d.uf && !$("cli-uf").value) $("cli-uf").value = d.uf;
+    } catch (e) { /* sem internet ou serviço fora: preenche à mão */ }
+  }
+  const EMAIL_OK = /^[^@\s]+@[^@\s]+\.[^@\s]+$/;
+  function lerCliente() {
+    const val = (id) => $(id).value.trim().replace(/\s+/g, " ");
+    const d = { cnpj: limparCnpj($("cli-cnpj").value), razao_social: val("cli-razao"), nome_fantasia: val("cli-fantasia") || null, tipo: $("cli-tipo").value,
+      email: val("cli-email").toLowerCase() || null, telefone: val("cli-telefone") || null, cep: soDigitos($("cli-cep").value) || null,
+      logradouro: val("cli-logradouro") || null, numero: val("cli-numero") || null, complemento: val("cli-complemento") || null,
+      bairro: val("cli-bairro") || null, municipio: val("cli-municipio") || null, uf: $("cli-uf").value || null };
+    if (ehAdmin()) d.dono_id = $("cli-dono").value;
+    const contatos = [...document.querySelectorAll("#cli-contatos .contato-linha")].map((el) => ({
+      id: el.dataset.contatoId ? Number(el.dataset.contatoId) : null,
+      nome: el.querySelector(".k-nome").value.trim().replace(/\s+/g, " "), cargo: el.querySelector(".k-cargo").value.trim() || null,
+      telefone: el.querySelector(".k-telefone").value.trim() || null, email: el.querySelector(".k-email").value.trim().toLowerCase() || null,
+    })).filter((k) => k.id || k.nome || k.cargo || k.telefone || k.email);
+    return { d, contatos };
+  }
+  function problemaCliente({ d, contatos }) {
+    if (/^\d{11}$/.test(d.cnpj)) return "Cliente precisa ser uma empresa com CNPJ. CPF não é aceito.";
+    if (!cnpjValido(d.cnpj)) return "Confira o CNPJ.";
+    if (cliChecado.cnpj === d.cnpj && cliChecado.dono) return "Esse CNPJ já é cliente da empresa.";
+    if (d.razao_social.length < 2) return "Escreva a razão social.";
+    if (d.email && !EMAIL_OK.test(d.email)) return "Confira o e-mail da empresa.";
+    if (d.cep && d.cep.length !== 8) return "O CEP tem 8 números.";
+    for (const k of contatos) {
+      if (!k.nome) return "Cada contato precisa de um nome (ou tire a linha vazia).";
+      if (k.email && !EMAIL_OK.test(k.email)) return `Confira o e-mail de ${k.nome}.`;
+    }
+    return "";
+  }
+  function erroCliente(e) {
+    const m = (e && e.message) || "";
+    if (e && e.code === "23505") return "Esse CNPJ já é cliente da empresa.";
+    if (/respons/i.test(m)) return "O responsável precisa ser uma pessoa ativa da empresa.";
+    if (/cnpj/i.test(m)) return "Confira o CNPJ.";
+    if (e && (e.code === "42501" || /security|permission/i.test(m))) return "Você não pode mudar este cliente.";
+    return "Não foi possível salvar o cliente. Tente de novo.";
+  }
+  async function salvarCliente() {
+    const dados = lerCliente(), prob = problemaCliente(dados);
+    const erro = (t) => { $("cli-erro").textContent = t; $("cli-erro").hidden = false; $("cli-erro").scrollIntoView({ block: "nearest" }); };
+    if (prob) return erro(prob);
+    const btn = $("cli-salvar"); btn.disabled = true; $("cli-erro").hidden = true;
+    try {
+      const { d, contatos } = dados, antes = cliEditando;
+      const r = antes ? await E.sb.from("clientes").update(d).eq("id", antes.id).select("id")
+        : await E.sb.from("clientes").insert(d).select("id");
+      if (r.error || !r.data || !r.data.length) { if (r.error) console.error(r.error); return erro(erroCliente(r.error)); }
+      const id = r.data[0].id;
+      // contatos: tira os que saíram, atualiza os que mudaram, inclui os novos
+      const ficam = new Set(contatos.filter((k) => k.id).map((k) => k.id));
+      const sairam = antes ? antes.contatos.filter((k) => !ficam.has(k.id)).map((k) => k.id) : [];
+      const passos = [];
+      if (sairam.length) passos.push(E.sb.from("cliente_contatos").delete().in("id", sairam));
+      contatos.filter((k) => k.id).forEach((k) => {
+        const v = antes.contatos.find((x) => x.id === k.id);
+        if (v && ["nome", "cargo", "telefone", "email"].some((c) => (v[c] || null) !== k[c]))
+          passos.push(E.sb.from("cliente_contatos").update({ nome: k.nome, cargo: k.cargo, telefone: k.telefone, email: k.email }).eq("id", k.id));
+      });
+      const novos = contatos.filter((k) => !k.id).map((k) => ({ cliente_id: id, nome: k.nome, cargo: k.cargo, telefone: k.telefone, email: k.email }));
+      if (novos.length) passos.push(E.sb.from("cliente_contatos").insert(novos));
+      const res = await Promise.all(passos), falhou = res.find((x) => x && x.error);
+      await carregarClientes();
+      renderAbas();
+      $("dlg-cliente").close();
+      if (falhou) { console.error(falhou.error); toast("Cliente salvo, mas algum contato não foi salvo. Confira."); }
+      else toast(antes ? "Cliente atualizado." : "Cliente cadastrado.");
+      if (E.vista === "clientes") aplicarClientes();
+      abrirCliente(id);
+    } catch (e) { console.error(e); erro(erroCliente(e)); } finally { btn.disabled = false; }
+  }
+  async function transferirCliente(id) {
+    const c = E.clientes.get(Number(id)), novo = $("cli-dono") && $("cli-dono").value;
+    if (!c || !novo || novo === c.dono_id) return toast("Escolha outra pessoa para transferir.");
+    if (!confirm(`Passar ${c.nomeVer} de ${nomeDe(c.dono_id)} para ${nomeDe(novo)}? Os contatos vão junto.`)) return;
+    const r = await E.sb.from("clientes").update({ dono_id: novo }).eq("id", c.id).select("id");
+    if (r.error || !r.data || !r.data.length) { if (r.error) console.error(r.error); return toast(erroCliente(r.error)); }
+    await carregarClientes();
+    toast(`${c.nomeVer} agora é de ${nomeDe(novo)}.`);
+    if (E.vista === "clientes") aplicarClientes();
+    abrirCliente(c.id);
+  }
+  async function excluirCliente(id) {
+    const c = E.clientes.get(Number(id)); if (!c) return;
+    if (!confirm(`Excluir o cliente ${c.nomeVer}? Os contatos dele também são apagados. Isso não pode ser desfeito.`)) return;
+    const r = await E.sb.from("clientes").delete().eq("id", c.id).select("id");
+    if (r.error || !r.data || !r.data.length) { if (r.error) console.error(r.error); return toast(erroCliente(r.error)); }
+    await carregarClientes();
+    renderAbas();
+    $("detalhe").close();
+    toast(`${c.nomeVer} excluído.`);
+    if (E.vista === "clientes") aplicarClientes();
+  }
+  // construtora → cliente: usa o CNPJ da matriz (…/0001) quando houver
+  function cnpjDaConstrutora(basico) {
+    const e = E.empresas.get(basico) || {}, l = (e.cnpjs || []).map(limparCnpj).filter(cnpjValido);
+    return l.find((c) => c.slice(8, 12) === "0001") || l[0] || "";
+  }
+  function botaoClienteDaConstrutora(basico, nome) {
+    if (E.clientesSemBanco) return "";
+    const cli = (E.cliPorBasico.get(basico) || [])[0];
+    if (cli) return `<button class="btn" type="button" data-abrir-cliente="${cli.id}">Ver cliente: ${esc(cli.nomeVer)}</button>`;
+    return `<button class="btn" type="button" data-novo-cliente="${esc(basico)}" data-nome="${esc(nome)}">Cadastrar como cliente</button>`;
+  }
+
   // ------------------------------------------------------------ marcas (só o diretor)
   const CORES_MARCA = [["#c2621c", "Cobre"], ["#6250d6", "Violeta"], ["#0e9384", "Verde-água"], ["#2d5c9c", "Aço"],
     ["#b4235a", "Vinho"], ["#5a7d1a", "Oliva"], ["#8a5a00", "Mostarda"], ["#0b6fb8", "Azul"], ["#7a4b2a", "Marrom"], ["#4b5563", "Grafite"]];
@@ -2107,6 +2429,16 @@
   }
   $("pessoa-criar").addEventListener("click", criarPessoa);
   $("marca-salvar").addEventListener("click", salvarMarca);
+  $("cli-salvar").addEventListener("click", salvarCliente);
+  $("cli-cnpj").addEventListener("input", () => { clearTimeout(tCnpj); tCnpj = setTimeout(conferirCnpj, 250); });
+  $("cli-cep").addEventListener("input", () => { clearTimeout(tCnpj); setTimeout(buscarCep, 200); });
+  $("form-cliente").addEventListener("input", (ev) => { if (ev.target.id !== "cli-cnpj") $("cli-erro").hidden = true; });
+  $("form-cliente").addEventListener("click", (ev) => {
+    if (ev.target.closest("[data-add-contato]")) { $("cli-contatos").insertAdjacentHTML("beforeend", linhaContato()); const l = $("cli-contatos").lastElementChild; l.querySelector(".k-nome").focus(); return; }
+    const rc = ev.target.closest("[data-remover-contato]"); if (rc) { rc.closest(".contato-linha").remove(); return; }
+    const ac = ev.target.closest("[data-abrir-cliente]"); if (ac) { $("dlg-cliente").close(); abrirCliente(ac.dataset.abrirCliente); }
+  });
+  $("form-cliente").addEventListener("keydown", (ev) => { if (ev.key === "Enter" && ev.target.matches("input")) ev.preventDefault(); });
   $("marca-excluir").addEventListener("click", excluirMarca);
   $("form-marca").addEventListener("input", () => { $("marca-erro").hidden = true; previaMarca(); });
   $("form-marca").addEventListener("change", previaMarca);
@@ -2510,6 +2842,7 @@
   const conteudo = $("conteudo");
   let tBusca;
   conteudo.addEventListener("input", (ev) => {
+    if (ev.target.id === "c-busca") { filtrosClientes().busca = ev.target.value; clearTimeout(tBusca); tBusca = setTimeout(aplicarClientes, 180); return; }
     if (ev.target.id === "imp-busca") { IMP.f.busca = ev.target.value; clearTimeout(tBusca); tBusca = setTimeout(aplicarImp, 180); return; }
     if (ev.target.id === "f-busca") { E.filtros[E.vista].busca = ev.target.value; clearTimeout(tBusca); tBusca = setTimeout(E.vista === "construtoras" ? aplicarConstrutoras : aplicar, 180); }
   });
@@ -2518,6 +2851,7 @@
     const mapa = { "f-mun": "mun", "f-dest": "dest", "f-enc": "enc", "f-ordem": "ordem", "f-papel": "papel", "f-area": "area" };
     if (E.vista === "insights") return mudouInsights(t);
     if (E.vista === "importacao") return mudouImportacao(t);
+    if (E.vista === "clientes") { const fc = filtrosClientes(), k = { "c-tipo": "tipo", "c-dono": "dono", "c-ordem": "ordem" }[t.id]; if (k) { fc[k] = t.value; aplicarClientes(); } return; }
     if (t.id === "f-salvas") { f.salvas = t.checked; return E.vista === "construtoras" ? aplicarConstrutoras() : aplicar(); }
     if (t.id === "f-uf") { f.uf = t.value; f.mun = ""; return renderVista(); }
     if (mapa[t.id] && E.vista === "construtoras") { f[mapa[t.id]] = t.value; return aplicarConstrutoras(); }
@@ -2545,6 +2879,8 @@
     const cop = t.closest("[data-copiar]"); if (cop) return copiar(cop);
     if (t.closest("[data-add-pessoa]")) return abrirPessoa();
     if (t.closest("[data-add-marca]")) return abrirMarca(null);
+    if (t.closest("[data-add-cliente]")) return abrirFormCliente(null);
+    const lc = t.closest(".linha-cli"); if (lc && !t.closest("a, button")) return abrirCliente(lc.dataset.cliente);
     const em = t.closest("[data-editar-marca]"); if (em && !em.disabled) return abrirMarca(em.dataset.editarMarca);
     const up = t.closest("[data-uf-pessoa]"); if (up && !up.disabled) return trocarUfPessoa(up.dataset.ufPessoa, up.dataset.uf);
     const ue = t.closest("[data-uf-empresa]"); if (ue) return trocarUfEmpresa(ue.dataset.ufEmpresa);
@@ -2567,6 +2903,7 @@
   });
   conteudo.addEventListener("keydown", (ev) => {
     if ((ev.key === "Enter" || ev.key === " ") && ev.target.classList && (ev.target.classList.contains("linha-obra") || ev.target.classList.contains("card-q"))) { ev.preventDefault(); abrirDetalhe(ev.target.dataset.cno); }
+    if ((ev.key === "Enter" || ev.key === " ") && ev.target.classList && ev.target.classList.contains("linha-cli")) { ev.preventDefault(); abrirCliente(ev.target.dataset.cliente); }
     if ((ev.key === "Enter" || ev.key === " ") && ev.target.classList && ev.target.classList.contains("linha-emp")) { ev.preventDefault(); abrirEmpresa(ev.target.dataset.basico); }
     if ((ev.key === "Enter" || ev.key === " ") && ev.target.classList && ev.target.classList.contains("linha-imp")) { ev.preventDefault(); alternarDetalheImp(ev.target); }
   });
@@ -2582,6 +2919,12 @@
     const ao = ev.target.closest("[data-abrir-obra]"); if (ao && !ev.target.closest("select, input")) return abrirDetalhe(ao.dataset.abrirObra, ao.dataset.voltarLista ? "lista" : $("detalhe").dataset.basico || null);
     if (ev.target.closest("[data-voltar-lista]") && I.ultimaLista) { const l = I.ultimaLista; return abrirListaObras(l.titulo, l.sub, l.obras, l.dataDe); }
     const es = ev.target.closest("[data-estrela]"); if (es) return alternarSalva(es.dataset.estrela);
+    const ac = ev.target.closest("[data-abrir-cliente]"); if (ac) return abrirCliente(ac.dataset.abrirCliente);
+    const nc = ev.target.closest("[data-novo-cliente]");
+    if (nc) return abrirFormCliente(null, { cnpj: cnpjDaConstrutora(nc.dataset.novoCliente), razao_social: /^CNPJ /.test(nc.dataset.nome || "") ? "" : titulo(nc.dataset.nome || ""), tipo: "construtora" });
+    const ec = ev.target.closest("[data-editar-cliente]"); if (ec) return abrirFormCliente(ec.dataset.editarCliente);
+    const tc = ev.target.closest("[data-transferir-cliente]"); if (tc) return transferirCliente(tc.dataset.transferirCliente);
+    const xc = ev.target.closest("[data-excluir-cliente]"); if (xc) return excluirCliente(xc.dataset.excluirCliente);
   });
   // andamento também pode ser alterado dentro do painel de detalhes
   $("detalhe").addEventListener("change", (ev) => {
