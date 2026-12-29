@@ -879,3 +879,7 @@ label.opcao-cli:has(input:checked) { border-color: var(--navy); background: var(
 .rua-dup { display: grid; gap: 6px; }
 .rua-dup .link { text-align: left; }
 #form-rua textarea { width: 100%; }
+/* importação → clientes */
+.tag-cli { display: inline-block; vertical-align: 1px; margin-left: 6px; font-size: 12px; font-weight: 600; padding: 2px 8px; border-radius: 8px; background: #e7eef9; color: var(--navy); white-space: nowrap; }
+#dlg-impcli { width: min(560px, calc(100vw - 24px)); }
+.resumo .resumo-acoes .btn:disabled { opacity: .55; cursor: default; }

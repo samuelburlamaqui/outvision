@@ -122,7 +122,7 @@
 
   // ------------------------------------------------------------ estado
   const E = {
-    sb: null, eu: null, perfis: [], marcas: [], marcasSemBanco: false, clientes: new Map(), cliPorBasico: new Map(), clientesSemBanco: false, cliObra: new Map(), donoBasico: new Map(), pescaSemBanco: false, ruaRaw: new Map(), ruaSemBanco: false, obras: new Map(), enc: [], acomp: new Map(), notas: new Map(),
+    sb: null, eu: null, perfis: [], marcas: [], marcasSemBanco: false, clientes: new Map(), cliPorBasico: new Map(), cliPorCnpj: new Map(), clientesSemBanco: false, cliObra: new Map(), donoBasico: new Map(), pescaSemBanco: false, ruaRaw: new Map(), ruaSemBanco: false, obras: new Map(), enc: [], acomp: new Map(), notas: new Map(),
     vista: "", filtros: {}, lista: [], mostradas: 0, baseNova: null, modo: lerModo(),
     links: new Map(), empresas: new Map(), salvas: new Set(), construtoras: new Map(), temEmpresas: false,
   };
@@ -2137,11 +2137,11 @@
     indexarClientes();
   }
   function indexarClientes() {
-    E.cliPorBasico = new Map();
+    E.cliPorBasico = new Map(); E.cliPorCnpj = new Map();
     E.clientes.forEach((c) => {
       const b = c.cnpj.slice(0, 8);
       if (!E.cliPorBasico.has(b)) E.cliPorBasico.set(b, []);
-      E.cliPorBasico.get(b).push(c);
+      E.cliPorBasico.get(b).push(c); E.cliPorCnpj.set(c.cnpj, c);
       c.nomeVer = c.nome_fantasia || titulo(c.razao_social);
       c.busca = sem([c.razao_social, c.nome_fantasia, c.cnpj, fmtCnpj(c.cnpj), c.municipio, c.bairro, c.email, c.telefone,
         ...c.contatos.flatMap((k) => [k.nome, k.cargo, k.email, k.telefone])].join(" "));
@@ -2270,7 +2270,7 @@
     ["logradouro", "numero", "complemento", "bairro"].forEach((k) => ($("cli-" + k).value = v[k] || ""));
     $("cli-municipio").value = v.municipio ? titulo(v.municipio) : "";
     $("cli-uf").innerHTML = `<option value="">—</option>${UF_OPCOES()}`; $("cli-uf").value = v.uf || "";
-    $("cli-contatos").innerHTML = (c && c.contatos.length ? c.contatos : [null]).map(linhaContato).join("");
+    $("cli-contatos").innerHTML = (c && c.contatos.length ? c.contatos : !c && pre && pre.contatos && pre.contatos.length ? pre.contatos : [null]).map(linhaContato).join("");
     const adm = ehAdmin();
     $("cli-dono-campo").hidden = !adm;
     if (adm) $("cli-dono").innerHTML = E.perfis.filter((p) => p.ativo || (c && p.id === c.dono_id)).map((p) => `<option value="${esc(p.id)}" ${(c ? c.dono_id : E.eu.id) === p.id ? "selected" : ""}>${esc(p.nome || p.email)}${p.id === E.eu.id ? " (você)" : ""}</option>`).join("");
@@ -2750,6 +2750,7 @@
     $("pescar-erro").hidden = true;
   });
   $("rua-salvar").addEventListener("click", salvarRua);
+  $("impcli-ok").addEventListener("click", confirmarImpClientes);
   $("form-rua").addEventListener("keydown", (ev) => { if (ev.key === "Enter" && ev.target.matches("input")) ev.preventDefault(); });
   $("form-rua").addEventListener("input", (ev) => {
     $("rua-erro").hidden = true;
@@ -2799,16 +2800,22 @@
   ];
   const IMP_ROTULO = { cnpj: "CNPJ", nome: "Nome", cidade: "Cidade", situacao: "Situação", ultimo_fat: "Último faturamento",
     representante: "Representante", telefone: "Telefone", contato: "Contato", cep: "CEP", codigo: "Código" };
-  const impFiltros = () => ({ busca: "", cidade: "", situacao: "", rep: "", prio: "", soNova: false });
+  const impFiltros = () => ({ busca: "", cidade: "", situacao: "", rep: "", prio: "", soNova: false, cli: "" });
+  const cliDaLinha = (x) => E.cliPorCnpj.get(x.it.cnpj) || null;
+  // estado pelo CEP (faixas dos Correios), para o cadastro de um cliente da planilha
+  function ufDoCep(cep) {
+    if (!/^\d{8}$/.test(cep || "")) return "";
+    const n = Number(cep.slice(0, 5)), F = [[1000, 19999, "SP"], [20000, 28999, "RJ"], [29000, 29999, "ES"], [30000, 39999, "MG"], [40000, 48999, "BA"], [49000, 49999, "SE"],
+      [50000, 56999, "PE"], [57000, 57999, "AL"], [58000, 58999, "PB"], [59000, 59999, "RN"], [60000, 63999, "CE"], [64000, 64999, "PI"], [65000, 65999, "MA"],
+      [66000, 68899, "PA"], [68900, 68999, "AP"], [69300, 69399, "RR"], [69900, 69999, "AC"], [69000, 69899, "AM"], [70000, 72799, "DF"], [73000, 73699, "DF"],
+      [72800, 72999, "GO"], [73700, 76799, "GO"], [76800, 76999, "RO"], [77000, 77999, "TO"], [78000, 78899, "MT"], [79000, 79999, "MS"], [80000, 87999, "PR"],
+      [88000, 89999, "SC"], [90000, 99999, "RS"]];
+    return (F.find(([a, b]) => n >= a && n <= b) || [])[2] || "";
+  }
   const emBlocosImp = (lista, n) => Array.from({ length: Math.ceil(lista.length / n) }, (_, i) => lista.slice(i * n, i * n + n));
   const normCab = (s) => sem(String(s ?? "")).replace(/[^a-z0-9]+/g, " ").trim();
   const chaveSit = (s) => sem(s || "").trim();
 
-  function cnpjValido(c) {
-    if (!/^\d{14}$/.test(c) || /^(\d)\1{13}$/.test(c)) return false;
-    const dv = (n) => { let s = 0, p = n - 7; for (let i = 0; i < n; i++) { s += Number(c[i]) * p--; if (p < 2) p = 9; } const r = s % 11; return r < 2 ? 0 : 11 - r; };
-    return dv(12) === Number(c[12]) && dv(13) === Number(c[13]);
-  }
   function dataDaPlanilha(v) {
     if (v instanceof Date && !isNaN(v)) return v.toISOString().slice(0, 10);
     const s = String(v ?? "").trim(), m = s.match(/^(\d{1,2})\/(\d{1,2})\/(\d{2}|\d{4})$/);
@@ -2989,6 +2996,7 @@
     const cidades = agrupar((x) => sem(x.it.cidade || ""), (x) => titulo(x.it.cidade || ""));
     const sits = agrupar((x) => x.chaveSit, (x) => x.sit);
     const reps = agrupar((x) => sem(x.it.representante || ""), (x) => titulo(x.it.representante || ""));
+    const jaCli = conta((x) => cliDaLinha(x));
     const kpi = (k, rot, n, sub) => `<button type="button" class="kpi" data-imp-kpi="${k}"><span class="rot">${rot}</span><b>${nf.format(n)}</b><span class="sub">${sub}</span></button>`;
     return `
       <div class="kpis">
@@ -3005,12 +3013,14 @@
           <div class="campo"><label for="imp-cidade">Cidade</label><select id="imp-cidade"><option value="">Todas</option>${opt(cidades, f.cidade)}</select></div>
           ${sits.length ? `<div class="campo"><label for="imp-sit">Situação na lista</label><select id="imp-sit"><option value="">Todas</option>${opt(sits, f.situacao)}</select></div>` : ""}
           ${reps.length ? `<div class="campo"><label for="imp-rep">Representante</label><select id="imp-rep"><option value="">Todos</option>${opt(reps, f.rep)}</select></div>` : ""}
+          <div class="campo"><label for="imp-cli">Cliente</label><select id="imp-cli"><option value="">Todas</option>${opt([["sim", "Já são clientes", jaCli], ["nao", "Ainda não são", r.length - jaCli]], f.cli)}</select></div>
         </div>
         <label class="toggle"><input type="checkbox" id="imp-sonova" ${f.soNova ? "checked" : ""}> Só com obra nova (cadastro nos últimos 6 meses)</label>
       </section>
       <div class="resumo">
         <span><strong id="qtd">0</strong> <span id="qtd-rot">construtoras</span> <small class="hoje-rot">${rotAtualizacao()}</small></span>
-        <button type="button" class="btn" id="imp-baixar">Baixar resultado (CSV)</button>
+        <div class="resumo-acoes"><button type="button" class="btn primario" id="imp-clientes">Cadastrar como clientes</button>
+        <button type="button" class="btn" id="imp-baixar">Baixar resultado (CSV)</button></div>
       </div>
       <div class="lista" id="grade"></div>
       <button class="btn mais" id="mais" type="button" hidden>Mostrar mais</button>`;
@@ -3018,10 +3028,14 @@
   function aplicarImp() {
     const f = IMP.f, q = sem(f.busca.trim());
     IMP.filtrada = IMP.res.filter((x) => (!q || x.busca.includes(q)) && (!f.prio || x.prio === f.prio) && (!f.cidade || sem(x.it.cidade || "") === f.cidade) &&
-      (!f.situacao || x.chaveSit === f.situacao) && (!f.rep || sem(x.it.representante || "") === f.rep) && (!f.soNova || x.novas > 0))
+      (!f.situacao || x.chaveSit === f.situacao) && (!f.rep || sem(x.it.representante || "") === f.rep) && (!f.soNova || x.novas > 0) &&
+      (!f.cli || (f.cli === "sim") === !!cliDaLinha(x)))
       .sort((a, b) => IMP_ORDEM[a.prio] - IMP_ORDEM[b.prio] || b.pontos - a.pontos || b.radar - a.radar || b.obras.length - a.obras.length || a.nome.localeCompare(b.nome));
     $("qtd").textContent = nf.format(IMP.filtrada.length);
     $("qtd-rot").textContent = IMP.filtrada.length === 1 ? "construtora" : "construtoras";
+    const faltam = IMP.filtrada.filter((x) => !cliDaLinha(x)).length, bc = $("imp-clientes");
+    bc.disabled = !faltam || E.clientesSemBanco;
+    bc.textContent = faltam ? `Cadastrar ${nf.format(faltam)} como cliente${faltam === 1 ? "" : "s"}` : "Todas já são clientes";
     IMP.mostradas = 0;
     $("grade").innerHTML = IMP.filtrada.length
       ? `<div class="cab-imp" aria-hidden="true"><span>Prioridade</span><span>Construtora</span><span>Na lista</span><span>Obras ativas</span><span>Cadastro mais recente</span></div>`
@@ -3043,7 +3057,7 @@
       : `<span class="fraco">nenhuma</span>`;
     return `<div class="linha-imp" data-imp="${it.linha}" tabindex="0" role="button" aria-expanded="false" aria-label="Ver as obras de ${esc(x.nome)}">
       <div class="c-prio"><span class="prio prio-${x.prio}">${IMP_PRIO[x.prio]}</span>${x.pontos ? `<small>${nf.format(x.pontos)} pts</small>` : ""}</div>
-      <div class="c-nome"><span class="t">${esc(x.nome)}</span><span class="s mono">${fmtCnpj(it.cnpj)}${it.cidade ? " · " + esc(titulo(it.cidade)) : ""}</span></div>
+      <div class="c-nome"><span class="t">${esc(x.nome)}${(() => { const k = cliDaLinha(x); return k ? ` <span class="tag-cli">cliente${k.dono_id !== E.eu.id ? " de " + esc(nomeDe(k.dono_id)) : ""}</span>` : ""; })()}</span><span class="s mono">${fmtCnpj(it.cnpj)}${it.cidade ? " · " + esc(titulo(it.cidade)) : ""}</span></div>
       <div class="c-lista">${x.sit ? `<span><span class="rot-imp">Na lista: </span>${esc(x.sit)}</span>` : `<span class="fraco">—</span>`}${it.ultimo_fat ? `<small>últ. faturamento ${dataBR(it.ultimo_fat)}</small>` : ""}</div>
       <div class="c-obras">${obras}</div>
       <div class="c-rec">${r ? `<span><span class="rot-imp">Obra mais recente cadastrada em </span>${dataBR(r.data_registro)}</span><small>${esc(titulo(r.nome || ""))} · ${esc(titulo(r.municipio || ""))}</small>` : `<span class="fraco">—</span>`}</div>
@@ -3065,7 +3079,8 @@
     return `<div class="det-imp" data-det-imp="${it.linha}">
       <p class="motivo-imp"><span class="prio prio-${x.prio}">${IMP_PRIO[x.prio]}</span> ${esc(x.motivo)}${x.viaRaiz ? ". As obras são de outro CNPJ da mesma empresa (matriz ou filial)" : ""}.</p>
       ${info.length ? `<dl class="info-imp">${info.map(([k, v]) => `<div><dt>${k}</dt><dd>${v}</dd></div>`).join("")}</dl>` : ""}
-      <div class="acoes-imp">${linkCnpja(it.cnpj)}</div>
+      <div class="acoes-imp">${(() => { const k = cliDaLinha(x); return k ? `<button type="button" class="btn" data-abrir-cliente="${k.id}">Ver cliente</button>`
+        : E.clientesSemBanco ? "" : `<button type="button" class="btn" data-imp-cliente="${it.linha}">Cadastrar como cliente</button>`; })()}${linkCnpja(it.cnpj)}</div>
       ${x.obras.length ? `<div class="obras-imp">${x.obras.slice(0, 12).map(obraImp).join("")}</div>${x.obras.length > 12
         ? `<button type="button" class="btn" data-imp-todas="${it.linha}">Mostrar as outras ${nf.format(x.obras.length - 12)} obras</button>` : ""}` : ""}
     </div>`;
@@ -3123,6 +3138,36 @@
     if (IMP.lista.length) return abrirImportacao(IMP.lista[0].id);
     desenharImportacao();
   }
+  // um cliente a partir de uma linha da planilha (abre o cadastro já preenchido)
+  function clienteDaLinhaImp(linha) {
+    const x = IMP.res.find((y) => String(y.it.linha) === String(linha)); if (!x) return;
+    const it = x.it, cep = String(it.cep || "").replace(/\D/g, ""), nomeCno = x.emp && x.emp.nome && !/^CNPJ /i.test(x.emp.nome) ? x.emp.nome : "";
+    cliDepois = () => { if (E.vista === "importacao") aplicarImp(); };
+    abrirFormCliente(null, { cnpj: it.cnpj, razao_social: it.nome || nomeCno, tipo: "construtora", telefone: String(it.telefone || "").slice(0, 30),
+      cep: cep.length === 8 ? cep : "", municipio: it.cidade || "", uf: ufDoCep(cep), contatos: it.contato ? [{ nome: String(it.contato).slice(0, 120) }] : null });
+  }
+  function abrirImpClientes() {
+    const novos = IMP.filtrada.filter((x) => !cliDaLinha(x)), ja = IMP.filtrada.length - novos.length;
+    if (!novos.length) return;
+    const filtrou = IMP.filtrada.length !== IMP.res.length;
+    $("impcli-texto").innerHTML = `<b>${nf.format(novos.length)} construtora${novos.length === 1 ? "" : "s"}</b> ${filtrou ? "da lista filtrada" : "da planilha"} vão virar clientes da empresa${ja
+      ? `. ${nf.format(ja)} já ${ja === 1 ? "é cliente e fica" : "são clientes e ficam"} como está${ja === 1 ? "" : "o"}` : ""}.`;
+    $("impcli-dono").innerHTML = E.perfis.filter((p) => p.ativo).map((p) => `<option value="${esc(p.id)}" ${p.id === E.eu.id ? "selected" : ""}>${esc(p.nome || p.email)}</option>`).join("");
+    $("impcli-erro").hidden = true;
+    $("dlg-impcli").showModal();
+  }
+  async function confirmarImpClientes() {
+    const novos = IMP.filtrada.filter((x) => !cliDaLinha(x)), btn = $("impcli-ok");
+    btn.disabled = true; btn.textContent = "Cadastrando…";
+    const { data, error } = await E.sb.rpc("importar_clientes", { p_importacao: IMP.atual, p_linhas: novos.map((x) => x.it.linha), p_dono: $("impcli-dono").value || null });
+    btn.disabled = false; btn.textContent = "Cadastrar clientes";
+    if (error) { if (error.code !== "P0001") console.error(error); $("impcli-erro").textContent = msgBanco(error, "Não foi possível cadastrar. Tente de novo."); $("impcli-erro").hidden = false; return; }
+    const r = (Array.isArray(data) ? data[0] : data) || { criados: 0, ja_eram: 0, sem_nome: 0 };
+    $("dlg-impcli").close();
+    await carregarClientes(); await carregarLigacoes(); renderAbas();
+    if (E.vista === "importacao") desenharImportacao();
+    toast(`${nf.format(r.criados)} cliente${r.criados === 1 ? " cadastrado" : "s cadastrados"}${r.sem_nome ? `. ${nf.format(r.sem_nome)} sem nome na planilha nem no CNO ficaram de fora` : ""}.`);
+  }
   function baixarResultadoImp() {
     const cab = ["Prioridade", "Pontos", "Construtora", "CNPJ", "Cidade", "Situação na lista", "Último faturamento", "Representante", "Telefone", "Contato",
       "Código", "Obras novas (6 meses)", "Em andamento", "Ativas no total", "Cadastro mais recente", "Obra mais recente", "Motivo"];
@@ -3145,6 +3190,9 @@
     if (t.closest("#imp-cancelar")) { IMP.previa = null; $("imp-previa").innerHTML = ""; if (IMP.atual == null) desenharImportacao(); return true; }
     if (t.closest("#imp-excluir")) { excluirImportacao(); return true; }
     if (t.closest("#imp-baixar")) { baixarResultadoImp(); return true; }
+    if (t.closest("#imp-clientes")) { abrirImpClientes(); return true; }
+    const ic = t.closest("[data-imp-cliente]"); if (ic) { clienteDaLinhaImp(ic.dataset.impCliente); return true; }
+    const ac = t.closest("[data-abrir-cliente]"); if (ac) { abrirCliente(ac.dataset.abrirCliente); return true; }
     if (t.id === "mais") { desenharMaisImp(); return true; }
     const k = t.closest("[data-imp-kpi]");
     if (k) {
@@ -3167,7 +3215,7 @@
   function mudouImportacao(t) {
     if (t.id === "imp-arquivo") return escolherArquivo(t.files && t.files[0]);
     if (t.id === "imp-sel") return abrirImportacao(Number(t.value));
-    const mapa = { "imp-prio": "prio", "imp-cidade": "cidade", "imp-sit": "situacao", "imp-rep": "rep" };
+    const mapa = { "imp-prio": "prio", "imp-cidade": "cidade", "imp-sit": "situacao", "imp-rep": "rep", "imp-cli": "cli" };
     if (mapa[t.id]) { IMP.f[mapa[t.id]] = t.value; return aplicarImp(); }
     if (t.id === "imp-sonova") { IMP.f.soNova = t.checked; return aplicarImp(); }
   }

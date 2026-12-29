@@ -212,6 +212,19 @@
     </div>
   </form>
 </dialog>
+<dialog class="detalhe" id="dlg-impcli" aria-labelledby="impcli-titulo">
+  <form method="dialog" novalidate>
+    <div class="cab-dialog"><h3 id="impcli-titulo">Cadastrar como clientes</h3><button class="btn discreto" value="cancelar" type="submit" formnovalidate aria-label="Fechar"><svg class="ico"><use href="#i-fechar"/></svg></button></div>
+    <div class="conteudo">
+      <p id="impcli-texto" style="margin:0"></p>
+      <p class="fraco" style="margin:0">Vêm da planilha: nome, telefone, contato, cidade e CEP. O tipo fica Construtora. Cada cliente pode ser editado depois em Clientes.</p>
+      <div class="campo"><label for="impcli-dono">Responsável por esses clientes</label><select id="impcli-dono"></select></div>
+      <p class="aviso info" style="margin:0">As obras dessas construtoras passam a ficar com o responsável: outras pessoas da empresa não conseguem pescá-las. O diretor pode encaminhar ou transferir depois.</p>
+      <div class="aviso erro" id="impcli-erro" hidden></div>
+      <div class="acoes-marca"><button class="btn primario" type="button" id="impcli-ok">Cadastrar clientes</button></div>
+    </div>
+  </form>
+</dialog>
 <dialog class="detalhe" id="dlg-pescar" aria-labelledby="pescar-titulo">
   <form method="dialog" id="form-pescar" novalidate>
     <div class="cab-dialog"><h3 id="pescar-titulo">Pescar obra</h3><button class="btn discreto" value="cancelar" type="submit" formnovalidate aria-label="Fechar"><svg class="ico"><use href="#i-fechar"/></svg></button></div>
