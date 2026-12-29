@@ -1,5 +1,5 @@
 "use strict";
-/* radar de obras — app (admin e vendedores)
+/* radar de obras — app (diretores e representantes)
    Dados no Supabase; as regras de quem vê o quê estão no banco (Row Level Security).
    Telas: #todas (admin), #minhas (todos), #equipe (admin). */
 (function () {
@@ -93,7 +93,8 @@
     vista: "", filtros: {}, lista: [], mostradas: 0, baseNova: null, modo: lerModo(),
     links: new Map(), empresas: new Map(), salvas: new Set(), construtoras: new Map(), temEmpresas: false,
   };
-  const ehAdmin = () => E.eu && E.eu.papel === "admin";
+  // diretor = admin da conta (também representante); cada conta só recebe do banco os próprios dados
+  const ehAdmin = () => E.eu && (E.eu.papel === "diretor" || E.eu.papel === "admin"); // "admin" = nome antigo (v1.0)
   const nomeDe = (id) => { const p = E.perfis.find((x) => x.id === id); return p ? p.nome || p.email : "—"; };
   const encDe = (cno) => E.enc.filter((e) => e.cno === cno);
   const minha = (cno) => E.enc.some((e) => e.cno === cno && e.vendedor_id === E.eu.id);
@@ -433,8 +434,8 @@
       </select></div>` : E.vista === "todas" ? `
       <div class="campo"><label for="f-enc">Encaminhamento</label><select id="f-enc">
         <option value="">Todas</option>
-        <option value="sem" ${f.enc === "sem" ? "selected" : ""}>Sem vendedor</option>
-        <option value="com" ${f.enc === "com" ? "selected" : ""}>Com vendedor</option>
+        <option value="sem" ${f.enc === "sem" ? "selected" : ""}>Sem representante</option>
+        <option value="com" ${f.enc === "com" ? "selected" : ""}>Com representante</option>
         ${vendedores.map((p) => `<option value="${esc(p.id)}" ${f.enc === p.id ? "selected" : ""}>Com ${esc(p.nome || p.email)}</option>`).join("")}
       </select></div>` : "";
     const ordens = E.vista === "todas"
@@ -636,8 +637,7 @@
     const btnDet = `<button class="btn" type="button" data-detalhe="${esc(o.cno)}">Detalhes e anotações${n ? ` (${n})` : ""}</button>`;
     if (E.vista === "todas") {
       const encs = encDe(o.cno);
-      const ja = new Set(encs.map((e) => e.vendedor_id));
-      const opcoes = E.perfis.filter((p) => p.ativo && !ja.has(p.id));
+      const opcoes = encs.length ? [] : E.perfis.filter((p) => p.ativo);
       const pessoas = encs.map((e) => {
         const st = (acompDe(o.cno, e.vendedor_id) || {}).status || "nova";
         return `<span class="pessoa">${esc(nomeDe(e.vendedor_id))} <span class="status" data-s="${st}">${esc(STATUS_NOME[st])}</span>
@@ -677,7 +677,7 @@
       : `<span>${rot}</span>`;
     return `<div class="cab-lista" aria-hidden="true">
       ${col("Cidade", "cidade")}${col("Obra", "")}${col("Tipo", "")}${col("Área", "area")}${col("Fase", "prioridade")}${E.vista === "todas" ? "" : col("Agora", "")}
-      ${E.vista === "todas" ? col("Vendedor", "") : col("Andamento", "proxima")}</div>`;
+      ${E.vista === "todas" ? col("Representante", "") : col("Andamento", "proxima")}</div>`;
   }
   function linha(o) {
     const barra = o.pct == null ? "" : `<span class="barra${o.passou ? " passou" : ""}"><i style="width:${Math.min(o.pct, 100).toFixed(0)}%"></i></span>`;
@@ -718,7 +718,10 @@
   // ------------------------------------------------------------ ações
   async function encaminhar(cno, vid) {
     const { error } = await E.sb.from("encaminhamentos").insert({ cno, vendedor_id: vid, encaminhado_por: E.eu.id });
-    if (error) return falha(error, "Não foi possível encaminhar");
+    if (error) {
+      if (error.code === "23505") toast("Esta obra já está com outra pessoa da equipe. Recarregue a página para ver com quem.");
+      return error.code === "23505" ? undefined : falha(error, "Não foi possível encaminhar");
+    }
     E.enc.push({ cno, vendedor_id: vid, encaminhado_em: new Date().toISOString() });
     atualizarFicha(cno);
     toast("Encaminhada para " + nomeDe(vid));
@@ -789,9 +792,9 @@
 
   // ------------------------------------------------------------ painel de detalhes e anotações
   function controleEncaminhar(o) {
-    const encs = encDe(o.cno), ja = new Set(encs.map((e) => e.vendedor_id));
+    const encs = encDe(o.cno);
     const tirar = encs.map((e) => `<button class="btn discreto" type="button" data-remover="${esc(o.cno)}" data-vendedor="${esc(e.vendedor_id)}">Tirar de ${esc(nomeDe(e.vendedor_id))}</button>`).join("");
-    const opcoes = E.perfis.filter((p) => p.ativo && !ja.has(p.id));
+    const opcoes = encs.length ? [] : E.perfis.filter((p) => p.ativo);
     return `<div class="linha">${opcoes.length ? `<select data-encaminhar="${esc(o.cno)}" aria-label="Encaminhar obra"><option value="">Encaminhar para…</option>${opcoes.map((p) => `<option value="${esc(p.id)}">${esc(p.nome || p.email)}</option>`).join("")}</select>` : ""}${tirar}</div>`;
   }
   async function abrirDetalhe(cno, voltar) {
@@ -1653,7 +1656,7 @@
     E.eqGrupos = new Map();
     const pessoas = E.perfis.filter((p) => p.ativo).map((p) => ({ p,
       cards: E.enc.filter((e) => e.vendedor_id === p.id && E.obras.has(e.cno)).map((e) => ({ o: E.obras.get(e.cno), s: situacao(e.cno, p.id) })) }))
-      .filter((x) => x.cards.length || x.p.papel === "vendedor")
+      .filter((x) => x.cards.length || x.p.papel === "representante")
       .sort((a, b) => b.cards.length - a.cards.length || (a.p.nome || "").localeCompare(b.p.nome || ""));
     const grupos = [...STATUS.map(([k, r]) => [k, r, (c) => c.s.st === k]),
       ["parada", `Paradas (${PARADA_DIAS}+ dias)`, (c) => c.s.parada], ["vencida", "Ações vencidas", (c) => c.s.vencida], ["total", "Total", () => true]];
@@ -1684,8 +1687,8 @@
       return `<tr>
         <td><b>${esc(p.nome || "—")}</b><br><span style="color:var(--muted);font-size:14px">${esc(p.email || "")}</span></td>
         <td><select data-papel="${esc(p.id)}" ${euMesmo ? "disabled" : ""} aria-label="Papel de ${esc(p.nome || p.email)}">
-          <option value="vendedor" ${p.papel === "vendedor" ? "selected" : ""}>Vendedor</option>
-          <option value="admin" ${p.papel === "admin" ? "selected" : ""}>Admin</option></select></td>
+          <option value="representante" ${p.papel === "representante" ? "selected" : ""}>Representante</option>
+          <option value="diretor" ${p.papel === "diretor" ? "selected" : ""}>Diretor</option></select></td>
         <td><label class="toggle"><input type="checkbox" data-ativo="${esc(p.id)}" ${p.ativo ? "checked" : ""} ${euMesmo ? "disabled" : ""}> ativo</label></td>
         <td class="n">${obras.size}</td>
         <td>${resumo || '<span style="color:var(--muted)">—</span>'}</td>
@@ -1698,14 +1701,14 @@
         <thead><tr><th>Pessoa</th><th>Papel</th><th>Acesso</th><th class="n">Obras</th><th>Andamento</th></tr></thead>
         <tbody>${linhas}</tbody></table></div>
       <div class="explica">
-        <b>Como adicionar um vendedor</b>
+        <b>Como adicionar um representante</b>
         <ol>
           <li>No Supabase, abra o projeto <b>radar-obras</b> → <b>Authentication</b> → <b>Users</b> → <b>Add user</b> → <b>Create new user</b>.</li>
-          <li>Coloque o e-mail do vendedor e uma senha provisória, marque <b>Auto Confirm User</b> e crie.</li>
-          <li>Recarregue esta página: a pessoa aparece aqui como vendedor. Envie a ela o endereço do site, o e-mail e a senha provisória.</li>
+          <li>Coloque o e-mail do representante e uma senha provisória, marque <b>Auto Confirm User</b> e crie.</li>
+          <li>Recarregue esta página: a pessoa aparece aqui como representante. Envie a ela o endereço do site, o e-mail e a senha provisória.</li>
           <li>No primeiro acesso, ela troca a senha em <b>Trocar senha</b>, no topo da tela.</li>
         </ol>
-        <p>Desmarcar <b>ativo</b> bloqueia o acesso sem apagar o histórico.</p>
+        <p>Desmarcar <b>ativo</b> bloqueia o acesso sem apagar o histórico. <b>Diretor</b> vê todas as obras da área da empresa, encaminha e cuida da equipe; <b>representante</b> vê só as obras encaminhadas a ele. Cada obra fica com uma pessoa só.</p>
       </div>`;
   }
   async function alterarPerfil(id, mudanca) {
