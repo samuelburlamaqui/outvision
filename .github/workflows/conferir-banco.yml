@@ -1,0 +1,34 @@
+name: conferir-banco
+
+# Roda uma consulta SÓ DE LEITURA no banco e mostra o resultado no registro da rotina.
+# O repositório é público: as consultas da pasta "consultas" mostram só contagens e
+# números de obra, nunca nomes, e-mails ou anotações.
+# Uso: aba Actions > conferir-banco > Run workflow, informando o nome do arquivo.
+
+on:
+  workflow_dispatch:
+    inputs:
+      consulta:
+        description: "Arquivo da pasta consultas (sem .sql)"
+        required: true
+        default: "conferir_antes_contas"
+
+permissions:
+  contents: read
+
+jobs:
+  conferir:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      DATABASE_URL: ${{ secrets.SUPABASE_DB_URL }}
+      CONSULTA: ${{ inputs.consulta }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Rodar a consulta (só leitura)
+        run: |
+          if ! printf '%s' "$CONSULTA" | grep -Eq '^[a-z0-9_]+$'; then echo "::error::nome de consulta inválido"; exit 1; fi
+          arquivo="consultas/$CONSULTA.sql"
+          [ -f "$arquivo" ] || { echo "::error::não achei $arquivo"; exit 1; }
+          PGOPTIONS="-c default_transaction_read_only=on -c statement_timeout=60000" \
+            psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -X -f "$arquivo"
