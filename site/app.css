@@ -883,3 +883,57 @@ label.opcao-cli:has(input:checked) { border-color: var(--navy); background: var(
 .tag-cli { display: inline-block; vertical-align: 1px; margin-left: 6px; font-size: 12px; font-weight: 600; padding: 2px 8px; border-radius: 8px; background: #e7eef9; color: var(--navy); white-space: nowrap; }
 #dlg-impcli { width: min(560px, calc(100vw - 24px)); }
 .resumo .resumo-acoes .btn:disabled { opacity: .55; cursor: default; }
+
+/* ---------- negócios (Kanban por obra e marca) ---------- */
+.quadro.neg { grid-auto-columns: minmax(232px, 1fr); }
+.quadro.neg .coluna.fechada.ganho { border-top-color: var(--ok, #1f8a4c); }
+.quadro.neg .coluna.fechada.perdido { border-top-color: var(--muted); background: rgb(255 255 255 / 0.3); }
+.quadro.neg .coluna.fechada .card-n { opacity: .92; }
+.col-cab .et { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.col-total { margin: -6px 4px 0; font-size: 12.5px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.coluna.solta { outline: 2px dashed var(--navy); outline-offset: -2px; background: var(--selecao); }
+.card-n .q-top { align-items: center; }
+.card-n .q-top .mini { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; font-size: 12.5px; }
+.q-valor { font-weight: 700; font-size: 13.5px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.q-cli { font-size: 13px; color: var(--fg); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.q-sub { font-size: 12.5px; color: var(--muted); }
+.alca { display: grid; place-items: center; width: 34px; height: 34px; margin: -8px -8px -8px 0; border: 0; background: transparent; color: var(--muted);
+  border-radius: 10px; cursor: grab; touch-action: none; flex: none; }
+.alca:hover { background: var(--fundo-2, #eef0f5); color: var(--fg); }
+.alca .ico { width: 18px; height: 18px; fill: currentColor; stroke: none; }
+.card-n.arrastando { opacity: .35; }
+.card-q.fantasma { position: fixed; left: 0; top: 0; z-index: 1000; pointer-events: none; box-shadow: 0 14px 32px rgb(22 28 45 / .22); cursor: grabbing; }
+body.arrastando-neg, body.arrastando-neg * { cursor: grabbing !important; user-select: none; -webkit-user-select: none; }
+/* resumo dos negócios numa obra (lista, fichas) */
+.negs-mini { display: inline-flex; flex-wrap: wrap; gap: 2px 10px; }
+.negs-mini .mini { font-size: 12.5px; }
+.andamento-ficha { align-items: end; gap: 8px 14px; }
+.andamento-ficha .neg-resumo { flex: 1 1 200px; min-width: 0; }
+/* painel da obra: lista de negócios */
+.negs-obra { display: grid; gap: 6px; }
+.neg-linha { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; gap: 4px 10px; align-items: center; text-align: left; width: 100%;
+  border: 1px solid var(--line); background: var(--surface); border-radius: 14px; padding: 10px 12px; font: inherit; color: var(--fg); cursor: pointer; }
+.neg-linha:hover { border-color: #c8cdda; }
+.neg-linha .v { font-weight: 700; font-variant-numeric: tabular-nums; }
+.neg-linha .fraco { grid-column: 1 / -1; font-size: 12.5px; }
+.neg-linha .fraco:empty { display: none; }
+.et-pill { font-size: 12.5px; font-weight: 600; border-radius: 999px; padding: 2px 9px; background: var(--fundo-2, #eef0f5); white-space: nowrap; }
+.et-pill.ganho { background: #e3f3ea; color: #17663a; }
+.et-pill.perdido { background: #eef0f5; color: var(--muted); }
+.campo-proxima { max-width: 220px; }
+/* editor de etapas */
+#dlg-negocio, #dlg-etapas { width: min(560px, 100vw); }
+.etapas-lista { display: grid; gap: 6px; }
+.etapa-ed { display: grid; grid-template-columns: 26px minmax(0, 1fr) auto auto auto auto; gap: 6px; align-items: center; }
+.etapa-ed input { min-width: 0; }
+.etapa-ed .n-et { font-weight: 700; color: var(--muted); text-align: center; font-variant-numeric: tabular-nums; }
+.etapa-ed .qt { font-size: 12.5px; white-space: nowrap; }
+.etapa-ed.fixa { grid-template-columns: 26px minmax(0, 1fr) auto; padding: 8px 0; color: var(--muted); }
+.mover-et { grid-column: 2 / -1; display: flex; flex-wrap: wrap; gap: 8px; align-items: center; background: var(--selecao); border-radius: 12px; padding: 10px; }
+.mover-et label { font-size: 13.5px; }
+.nova-etapa { align-items: end; }
+@media (max-width: 640px) {
+  .quadro.neg { grid-auto-columns: 84%; }
+  .etapa-ed { grid-template-columns: 22px minmax(0, 1fr) auto auto auto; }
+  .etapa-ed .qt { display: none; }
+}

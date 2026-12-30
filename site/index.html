@@ -37,6 +37,7 @@
   <symbol id="i-fechar" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></symbol>
   <symbol id="i-lista" viewBox="0 0 24 24"><path d="M8 6h13M8 12h13M8 18h13M3.5 6h.01M3.5 12h.01M3.5 18h.01"/></symbol>
   <symbol id="i-quadro" viewBox="0 0 24 24"><rect x="3" y="4" width="5" height="16" rx="1.2"/><rect x="9.5" y="4" width="5" height="11" rx="1.2"/><rect x="16" y="4" width="5" height="7" rx="1.2"/></symbol>
+  <symbol id="i-arrastar" viewBox="0 0 24 24"><circle cx="9" cy="6" r="1.3"/><circle cx="15" cy="6" r="1.3"/><circle cx="9" cy="12" r="1.3"/><circle cx="15" cy="12" r="1.3"/><circle cx="9" cy="18" r="1.3"/><circle cx="15" cy="18" r="1.3"/></symbol>
   <symbol id="i-fichas" viewBox="0 0 24 24"><rect x="3" y="3" width="7.5" height="7.5" rx="1.5"/><rect x="13.5" y="3" width="7.5" height="7.5" rx="1.5"/><rect x="3" y="13.5" width="7.5" height="7.5" rx="1.5"/><rect x="13.5" y="13.5" width="7.5" height="7.5" rx="1.5"/></symbol>
 </svg>
 
@@ -222,6 +223,44 @@
       <p class="aviso info" style="margin:0">As obras dessas construtoras passam a ficar com o responsável: outras pessoas da empresa não conseguem pescá-las. O diretor pode encaminhar ou transferir depois.</p>
       <div class="aviso erro" id="impcli-erro" hidden></div>
       <div class="acoes-marca"><button class="btn primario" type="button" id="impcli-ok">Cadastrar clientes</button></div>
+    </div>
+  </form>
+</dialog>
+<dialog class="detalhe" id="dlg-negocio" aria-labelledby="neg-titulo">
+  <form method="dialog" id="form-negocio" novalidate>
+    <div class="cab-dialog"><h3 id="neg-titulo">Negócio</h3><button class="btn discreto" value="cancelar" type="submit" formnovalidate aria-label="Fechar"><svg class="ico"><use href="#i-fechar"/></svg></button></div>
+    <div class="conteudo">
+      <p id="neg-obra" style="margin:0"></p>
+      <div class="campo" id="neg-marca-campo"><label for="neg-marca">Marca</label><select id="neg-marca"></select></div>
+      <div class="linha">
+        <div class="campo"><label for="neg-etapa">Etapa</label><select id="neg-etapa"></select></div>
+        <div class="campo"><label for="neg-valor">Valor (R$)</label><input id="neg-valor" type="text" inputmode="decimal" placeholder="ex.: 150.000,00" autocomplete="off"></div>
+      </div>
+      <div class="campo"><label for="neg-previsao">Previsão de compra (mês)</label><input id="neg-previsao" type="month"></div>
+      <p class="fraco" id="neg-dica" style="margin:-4px 0 0"></p>
+      <p class="aviso info" id="neg-antigo" style="margin:0" hidden></p>
+      <div class="campo"><label for="neg-obs">Observação</label><textarea id="neg-obs" rows="3" maxlength="1000" placeholder="Produto, quantidade, com quem falou…"></textarea></div>
+      <p class="fraco" style="margin:0">Só Ganho pede o valor. Ganho e Perdido fecham o negócio.</p>
+      <div class="aviso erro" id="neg-erro" hidden></div>
+      <div class="acoes-marca">
+        <button class="btn discreto perigo" type="button" id="neg-excluir">Excluir negócio</button>
+        <button class="btn" type="button" id="neg-ver-obra">Abrir obra</button>
+        <button class="btn primario" type="button" id="neg-salvar">Salvar</button>
+      </div>
+    </div>
+  </form>
+</dialog>
+<dialog class="detalhe" id="dlg-etapas" aria-labelledby="etapas-titulo">
+  <form method="dialog" novalidate>
+    <div class="cab-dialog"><h3 id="etapas-titulo">Etapas dos negócios</h3><button class="btn discreto" value="cancelar" type="submit" formnovalidate aria-label="Fechar"><svg class="ico"><use href="#i-fechar"/></svg></button></div>
+    <div class="conteudo">
+      <p class="fraco" style="margin:0">São as colunas da tela Negócios, na ordem do funil. Toque no nome para renomear. Ganho e Perdido são fixos e fecham o negócio. Até 10 etapas.</p>
+      <div id="etapas-lista" class="etapas-lista"></div>
+      <div class="linha nova-etapa">
+        <div class="campo largo"><label for="etapa-nova">Nova etapa</label><input id="etapa-nova" type="text" maxlength="40" placeholder="ex.: Visita técnica" autocomplete="off"></div>
+        <button class="btn" type="button" id="etapa-add">Adicionar</button>
+      </div>
+      <div class="aviso erro" id="etapas-erro" hidden></div>
     </div>
   </form>
 </dialog>

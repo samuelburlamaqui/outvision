@@ -25,9 +25,6 @@
   const FASES = [[15, "Início / fundação"], [45, "Estrutura"], [70, "Alvenaria e instalações"], [95, "Acabamento"],
     [115, "Finalização"], [Infinity, "Provavelmente concluída"]];
   // "Todas as obras" (admin) = view obras_radar no banco: ativas, iniciadas desde 2023, qualquer área, sem infraestrutura
-  const STATUS = [["nova", "Nova"], ["contato", "Contato feito"], ["visita", "Visita"], ["proposta", "Proposta"],
-    ["fechada", "Fechada"], ["perdida", "Perdida"]];
-  const STATUS_NOME = Object.fromEntries(STATUS);
   const QUALIF = { "0053": "Construtora", "0057": "Dono da obra", "0064": "Incorporador", "0070": "Proprietário do imóvel",
     "0109": "Consórcio", "0110": "Construção em nome coletivo", "0111": "Líder de consórcio" };
   const ICONE = { "Residencial multifamiliar": "predio", "Comercial salas e lojas": "loja", "Galpão industrial": "galpao",
@@ -122,7 +119,7 @@
 
   // ------------------------------------------------------------ estado
   const E = {
-    sb: null, eu: null, perfis: [], marcas: [], marcasSemBanco: false, clientes: new Map(), cliPorBasico: new Map(), cliPorCnpj: new Map(), clientesSemBanco: false, cliObra: new Map(), donoBasico: new Map(), pescaSemBanco: false, ruaRaw: new Map(), ruaSemBanco: false, obras: new Map(), enc: [], acomp: new Map(), notas: new Map(),
+    sb: null, eu: null, perfis: [], marcas: [], marcasSemBanco: false, clientes: new Map(), cliPorBasico: new Map(), cliPorCnpj: new Map(), clientesSemBanco: false, cliObra: new Map(), donoBasico: new Map(), pescaSemBanco: false, ruaRaw: new Map(), ruaSemBanco: false, obras: new Map(), enc: [], acomp: new Map(), notas: new Map(), etapas: [], negocios: [], negSemBanco: true,
     vista: "", filtros: {}, lista: [], mostradas: 0, baseNova: null, modo: lerModo(),
     links: new Map(), empresas: new Map(), salvas: new Set(), construtoras: new Map(), temEmpresas: false,
   };
@@ -134,17 +131,6 @@
   const encDe = (cno) => E.enc.filter((e) => e.cno === cno);
   const minha = (cno) => E.enc.some((e) => e.cno === cno && e.vendedor_id === E.eu.id);
   const acompDe = (cno, vid) => E.acomp.get(cno + "|" + vid);
-  // situação de uma obra para uma representante: etapa, próxima ação vencida, dias sem movimentação
-  const PARADA_DIAS = 14;
-  const hojeISO = () => new Date(HOJE.getTime() - HOJE.getTimezoneOffset() * 60000).toISOString().slice(0, 10);
-  function situacao(cno, vid) {
-    const a = acompDe(cno, vid) || {}, e = E.enc.find((x) => x.cno === cno && x.vendedor_id === vid) || {};
-    const st = a.status || "nova", aberta = st !== "fechada" && st !== "perdida";
-    const desde = a.atualizado_em || e.encaminhado_em;
-    const dias = desde ? Math.max(0, Math.floor((Date.now() - new Date(desde).getTime()) / 86400000)) : null;
-    return { st, aberta, dias, proxima: a.proxima_acao || null,
-      vencida: aberta && !!a.proxima_acao && a.proxima_acao < hojeISO(), parada: aberta && dias != null && dias >= PARADA_DIAS };
-  }
 
   // ------------------------------------------------------------ telas
   function mostrar(qual) {
@@ -205,6 +191,7 @@
     E.perfis = perfis; E.enc = enc;
     await carregarClientes();
     await carregarLigacoes();
+    await carregarNegocios();
     E.acomp = new Map(acomp.map((a) => [a.cno + "|" + a.vendedor_id, a]));
     E.notas = new Map(); notas.forEach((n) => E.notas.set(n.cno, (E.notas.get(n.cno) || 0) + 1));
 
@@ -218,7 +205,7 @@
       }
       obras.forEach((o) => (o.recorte = true));
       const tem = new Set(obras.map((o) => o.cno));
-      const faltam = [...new Set(enc.map((e) => e.cno))].filter((c) => !tem.has(c) && !c.startsWith("R"));
+      const faltam = [...new Set([...enc.map((e) => e.cno), ...E.negocios.map((n) => n.cno)])].filter((c) => !tem.has(c) && !c.startsWith("R"));
       for (let i = 0; i < faltam.length; i += 150) {
         const { data, error } = await sb.from("obras").select(COLS).in("cno", faltam.slice(i, i + 150));
         if (error) throw error;
@@ -423,7 +410,7 @@
   function rota() {
     if (!E.eu) return;
     let v = (location.hash || "").replace("#", "");
-    if (!["todas", "minhas", "construtoras", "clientes", "importacao", "insights", "marcas", "equipe"].includes(v) || (!ehAdmin() && ["importacao", "insights", "marcas", "equipe"].includes(v)) || (!ehAdmin() && v === "todas" && E.pescaSemBanco)) v = ehAdmin() ? "todas" : "minhas";
+    if (!["todas", "minhas", "negocios", "construtoras", "clientes", "importacao", "insights", "marcas", "equipe"].includes(v) || (!ehAdmin() && ["importacao", "insights", "marcas", "equipe"].includes(v)) || (!ehAdmin() && v === "todas" && E.pescaSemBanco)) v = ehAdmin() ? "todas" : "minhas";
     E.vista = v;
     if (location.hash.replace("#", "") !== v) history.replaceState(null, "", "#" + v);
     renderAbas();
@@ -435,13 +422,14 @@
     const abas = [];
     if (ehAdmin() || !E.pescaSemBanco) abas.push(["todas", "Todas as obras", [...E.obras.values()].filter((o) => o.recorte).length]);
     abas.push(["minhas", "Minhas obras", minhas]);
+    if (!E.negSemBanco) abas.push(["negocios", "Negócios", E.negocios.filter(negAberto).length]);
     abas.push(["construtoras", "Construtoras", E.construtoras.size]);
     abas.push(["clientes", "Clientes", E.clientes.size]);
     if (ehAdmin()) abas.push(["importacao", "Importação", null]);
     if (ehAdmin()) abas.push(["insights", "Insights", null]);
     if (ehAdmin()) abas.push(["marcas", "Marcas", E.marcas.filter((m) => m.ativa).length]);
     if (ehAdmin()) abas.push(["equipe", "Equipe", E.perfis.length]);
-    const ICO_MENU = { todas: "radar", minhas: "pin", construtoras: "predio", clientes: "cliente", importacao: "importar", insights: "grafico", marcas: "marca", equipe: "equipe" };
+    const ICO_MENU = { todas: "radar", minhas: "pin", negocios: "quadro", construtoras: "predio", clientes: "cliente", importacao: "importar", insights: "grafico", marcas: "marca", equipe: "equipe" };
     $("abas").innerHTML = abas.map(([id, rot, n]) =>
       `<a href="#${id}" ${E.vista === id ? 'aria-current="page"' : ""}>${ico(ICO_MENU[id])}<span>${esc(rot)}</span>${n == null ? "" : `<span class="cont">${nf.format(n)}</span>`}</a>`).join("");
     const [tit, sub] = TITULOS[E.vista] ? TITULOS[E.vista](ehAdmin()) : ["", ""];
@@ -452,13 +440,14 @@
   // título e subtítulo de cada página (os da lista são os do guia da marca)
   const TITULOS = {
     todas: (adm) => ["Obras no radar", adm ? "Obras prontas para prospectar." : "Obras prontas para prospectar. Pesque uma obra livre para atendê-la."],
-    minhas: () => ["Minhas obras", "Obras que você está atendendo, com a etapa e a próxima ação."],
+    minhas: () => ["Minhas obras", "Obras que você está atendendo, com os negócios e a próxima ação."],
+    negocios: (adm) => ["Negócios", adm ? "Os negócios da equipe, um por obra e marca, em cada etapa." : "Os seus negócios, um por obra e marca, em cada etapa."],
     construtoras: () => ["Construtoras", "Empresas responsáveis pelas obras, com as que estão na janela agora."],
     clientes: (adm) => ["Clientes", adm ? "Os clientes da empresa, com contatos e responsável." : "Os seus clientes, com contatos."],
     importacao: () => ["Importação de construtoras", "Em teste: cruze uma planilha de construtoras com as obras ativas de cada CNPJ."],
     insights: () => ["Insights", "Demanda prevista por marca, mercado e mapa das obras."],
     marcas: () => ["Marcas", "As marcas que a empresa representa, com a janela de compra na obra e a comissão."],
-    equipe: () => ["Equipe", "Andamento das representantes e acesso ao sistema."],
+    equipe: () => ["Equipe", "Negócios de cada pessoa e acesso ao sistema."],
   };
   // Menu: na tela larga alterna entre aberto e trilho (só ícones), e a escolha fica guardada;
   // no tablet fica em trilho e, aberto, passa por cima do conteúdo; no celular vira gaveta, aberta pelo ☰.
@@ -529,8 +518,9 @@
     if (E.vista === "construtoras") return renderConstrutoras();
     if (E.vista === "insights") return renderInsights();
     if (E.vista === "importacao") return renderImportacao();
+    if (E.vista === "negocios") return renderNegocios();
     const f = (E.filtros[E.vista] = E.filtros[E.vista] || filtrosPadrao(E.vista));
-    if (E.vista === "todas" && !ehAdmin() && E.modo === "quadro") E.modo = "lista";
+    if (E.modo === "quadro") E.modo = "lista"; // o quadro antigo virou a tela Negócios
     const base = baseDaVista(), multi = E.ufs.length > 1, temRua = base.some((o) => o.rua);
     const porUF = {}; if (multi) base.forEach((o) => { porUF[o.uf] = (porUF[o.uf] || 0) + 1; });
     const baseUF = f.uf ? base.filter((o) => o.uf === f.uf) : base;
@@ -542,12 +532,7 @@
     const opt = (obj, sel, fmt) => Object.entries(obj).sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
       .map(([k, n]) => `<option value="${esc(k)}" ${k === sel ? "selected" : ""}>${esc(fmt ? fmt(k) : k)} (${n})</option>`).join("");
     const vendedores = E.perfis.filter((p) => p.ativo);
-    const quadro = E.modo === "quadro";
-    const filtroEnc = E.vista === "todas" && quadro ? `
-      <div class="campo"><label for="f-enc">Representante</label><select id="f-enc">
-        <option value="">Todas</option>
-        ${vendedores.filter((p) => E.enc.some((e) => e.vendedor_id === p.id)).map((p) => `<option value="${esc(p.id)}" ${f.enc === p.id ? "selected" : ""}>${esc(p.nome || p.email)}</option>`).join("")}
-      </select></div>` : E.vista === "todas" ? `
+    const filtroEnc = E.vista === "todas" ? `
       <div class="campo"><label for="f-enc">Atendimento</label><select id="f-enc">
         <option value="">Todas</option>
         <option value="sem" ${f.enc === "sem" ? "selected" : ""}>Livres (ninguém atendendo)</option>
@@ -571,7 +556,7 @@
           <div class="campo"><label for="f-ordem">Ordenar por</label><select id="f-ordem">${ordens.map(([k, r]) => `<option value="${k}" ${f.ordem === k ? "selected" : ""}>${r}</option>`).join("")}</select></div>
         </div>
         <div class="linha" style="justify-content:space-between">
-          <div class="chips" id="chips" role="group" aria-label="${E.vista === "minhas" ? "Andamento" : "Momento da obra"}"></div>
+          <div class="chips" id="chips" role="group" aria-label="${E.vista === "minhas" ? "Negócios" : "Momento da obra"}"></div>
           ${E.temEmpresas ? `<label class="toggle"><input type="checkbox" id="f-salvas" ${f.salvas ? "checked" : ""}> Só de minhas construtoras ★</label>` : ""}
         </div>
       </section>
@@ -582,19 +567,15 @@
         <div class="modos" role="group" aria-label="Forma de ver as obras">
           <button type="button" data-modo="lista" aria-pressed="${E.modo === "lista"}">${ico("lista")}Lista</button>
           <button type="button" data-modo="fichas" aria-pressed="${E.modo === "fichas"}">${ico("fichas")}Fichas</button>
-          ${E.vista === "todas" && !ehAdmin() ? "" : `<button type="button" data-modo="quadro" aria-pressed="${quadro}">${ico("quadro")}Quadro</button>`}
         </div></div>
       </div>
-      ${quadro && E.vista === "todas" ? `<p class="dica-quadro">No quadro entram só as obras encaminhadas: um cartão por representante, na etapa em que ela marcou a obra. Cada representante muda a etapa no painel da obra.</p>` : ""}
-      <div class="${E.modo === "lista" ? (E.vista === "todas" ? "lista sem-agora" : "lista") : quadro ? "quadro" : "grade"}" id="grade"></div>
+      <div class="${E.modo === "lista" ? (E.vista === "todas" ? "lista sem-agora" : "lista") : "grade"}" id="grade"></div>
       <button class="btn mais" id="mais" type="button" hidden>Mostrar mais</button>`;
     aplicar();
   }
-  // no quadro de "Todas as obras" só entram obras encaminhadas (todas ou de uma representante)
-  const encDoQuadro = (f) => (f.enc && f.enc !== "sem" && f.enc !== "com" ? f.enc : "com");
   function baseFiltrada() {
     const f = E.filtros[E.vista];
-    const enc = E.modo === "quadro" && E.vista === "todas" ? encDoQuadro(f) : f.enc;
+    const enc = f.enc;
     const q = sem(f.busca.trim());
     return baseDaVista().filter((o) => (!q || o.busca.includes(q)) && (!f.uf || o.uf === f.uf) && (!f.mun || o.municipio === f.mun) &&
       (!f.dest || (o.destinacao || "Não informado") === f.dest) && (!f.salvas || deEmpresaSalva(o.cno)) &&
@@ -606,12 +587,13 @@
   function renderChips(base) {
     const f = E.filtros[E.vista];
     let chips, passa;
-    if (E.vista === "minhas" && E.modo === "quadro") { $("chips").innerHTML = ""; return () => true; }
     if (E.vista === "minhas") {
-      const st = (o) => (acompDe(o.cno, E.eu.id) || {}).status || "nova";
-      chips = [["", "Todas", "todas", base.length], ...STATUS.map(([k, r]) => [k, r, "", base.filter((o) => st(o) === k).length])];
-      passa = (o) => !f.status || st(o) === f.status;
-      $("chips").innerHTML = chips.map(([v, rot, cls, n]) => `<button type="button" class="chip ${cls}" data-filtro-status="${v}" aria-pressed="${f.status === v}" ${v ? `style="--c:var(--st-${v})"` : ""}><span class="dot"></span>${esc(rot)} <b>${nf.format(n)}</b></button>`).join("");
+      if (E.negSemBanco) { $("chips").innerHTML = ""; return () => true; }
+      const tipo = (o) => { const ns = negDaObra(o.cno); return !ns.length ? "sem" : ns.some(negAberto) ? "aberto" : ns.some((n) => (etapaDe(n.etapa_id) || {}).tipo === "ganho") ? "ganho" : "fechado"; };
+      chips = [["", "Todas"], ["sem", "Sem negócio"], ["aberto", "Com negócio em aberto"], ["ganho", "Com negócio ganho"]]
+        .map(([k, r]) => [k, r, k ? "" : "todas", k ? base.filter((o) => tipo(o) === k).length : base.length]);
+      passa = (o) => !f.status || tipo(o) === f.status;
+      $("chips").innerHTML = chips.map(([v, rot, cls, n]) => `<button type="button" class="chip ${cls}" data-filtro-status="${v}" aria-pressed="${f.status === v}"><span class="dot"></span>${esc(rot)} <b>${nf.format(n)}</b></button>`).join("");
     } else if (E.vista === "todas") {
       // botões por marca (Apresentação, Vibra, Mohawk…) tirados por enquanto; o código abaixo fica para quando voltarem
       $("chips").innerHTML = ""; return () => true;
@@ -630,7 +612,6 @@
     if (f.especial && ESPECIAIS[f.especial]) $("chips").insertAdjacentHTML("afterbegin",
       `<button type="button" class="chip especial" data-tirar-especial aria-label="Tirar o filtro ${esc(ESPECIAIS[f.especial].rotulo)}">${esc(ESPECIAIS[f.especial].rotulo)} ×</button>`);
     E.lista = base.filter(passa).sort(ORDENS[f.ordem] || ORDENS.prioridade);
-    if (E.modo === "quadro") return desenharQuadro();
     $("qtd").textContent = nf.format(E.lista.length);
     $("qtd-rot").textContent = E.lista.length === 1 ? "obra" : "obras";
     E.mostradas = 0;
@@ -668,54 +649,6 @@
     $("mais").textContent = `Mostrar mais ${nf.format(Math.min(tam, falta))} de ${nf.format(falta)}`;
   }
 
-  // ------------------------------------------------------------ quadro (Kanban): colunas = etapas do andamento
-  function cartoesDoQuadro() {
-    const f = E.filtros[E.vista], cards = [];
-    E.lista.forEach((o) => {
-      const vids = E.vista === "minhas" ? [E.eu.id]
-        : encDe(o.cno).map((e) => e.vendedor_id).filter((v) => encDoQuadro(f) === "com" || v === f.enc);
-      vids.forEach((vid) => cards.push({ o, vid, s: situacao(o.cno, vid) }));
-    });
-    return cards;
-  }
-  // primeiro o que pede atenção: ação vencida, depois a próxima ação mais perto, depois o mais tempo parado
-  const ordemCartao = (a, b) => (b.s.vencida - a.s.vencida) || (a.s.proxima || "9999").localeCompare(b.s.proxima || "9999") || ((b.s.dias || 0) - (a.s.dias || 0));
-  function desenharQuadro() {
-    const g = $("grade"), equipe = E.vista === "todas", cards = cartoesDoQuadro();
-    // obras com mais de uma representante viram um cartão para cada uma
-    const nObras = new Set(cards.map((c) => c.o.cno)).size;
-    $("qtd").textContent = nf.format(nObras);
-    $("qtd-rot").textContent = (equipe ? (nObras === 1 ? "obra encaminhada" : "obras encaminhadas") : (nObras === 1 ? "obra" : "obras"))
-      + (cards.length !== nObras ? ` · ${nf.format(cards.length)} cartões` : "");
-    $("mais").hidden = true;
-    if (!cards.length) {
-      g.innerHTML = `<p class="vazio">${equipe ? "Nenhuma obra encaminhada com esses filtros." : !baseDaVista().length
-        ? "Ainda não há obras encaminhadas para você." : "Nenhuma obra com esses filtros. Limpe a busca ou escolha “Todas”."}</p>`;
-      return;
-    }
-    const x = g.scrollLeft;
-    g.innerHTML = STATUS.map(([k, rot]) => {
-      const cs = cards.filter((c) => c.s.st === k).sort(ordemCartao);
-      return `<section class="coluna" aria-label="${esc(rot)}: ${cs.length}">
-        <h3 class="col-cab"><span class="status" data-s="${k}">${esc(rot)}</span><b>${nf.format(cs.length)}</b></h3>
-        <div class="col-cards">${cs.map((c) => cartao(c, equipe)).join("") || `<p class="col-vazia">nenhuma</p>`}</div></section>`;
-    }).join("");
-    g.scrollLeft = x;
-    const d = $("detalhe"); if (d.open && d.dataset.cno) marcarSelecionada(d.dataset.cno);
-  }
-  function cartao({ o, vid, s }, equipe) {
-    const rodape = (s.vencida ? `<span class="q-vencida">ação vencida ${dataBR(s.proxima)}</span>` : s.proxima && s.aberta ? `<span class="fraco">próxima ação ${dataBR(s.proxima)}</span>` : "")
-      + (s.parada ? `<span class="q-parada">parada há ${s.dias} dias</span>` : "");
-    return `<div class="card-q${s.vencida || s.parada ? " atencao" : ""}" data-cno="${esc(o.cno)}" tabindex="0" role="button" aria-label="Abrir ${esc(o.tNome)}">
-      <div class="q-top"><span class="mun">${esc(o.tMun || titulo(o.municipio))}</span><span class="q-area">${o.area ? nf.format(Math.round(o.area)) + " m²" : "–"}</span></div>
-      <div class="q-obra">${esc(o.tNome)}</div>
-      ${o.nova ? `<span class="novo" title="Entrou na base nos últimos 7 dias">Obra Nova</span>` : ""}
-      ${o.janelas.length ? `<div class="q-prod">${o.janelas.map((j) => `<span class="mini" style="--c:${j.cor}">${esc(j.curto)}</span>`).join("")}</div>` : ""}
-      ${equipe ? `<div class="q-quem">${esc(nomeDe(vid))}</div>` : ""}
-      ${rodape ? `<div class="q-rodape">${rodape}</div>` : ""}
-    </div>`;
-  }
-
   // ------------------------------------------------------------ ficha da obra
   function trilho(o) {
     if (o.pct == null) return "";
@@ -747,13 +680,7 @@
     };
   }
   function seletorStatus(o) {
-    const a = acompDe(o.cno, E.eu.id) || {};
-    const st = a.status || "nova";
-    const id = "s" + o.cno + (E.vistaDialog ? "d" : "");
-    return `<div class="linha">
-      <div class="campo"><label for="${id}-st">Andamento</label><select id="${id}-st" data-status-obra="${esc(o.cno)}">${STATUS.map(([k, r]) => `<option value="${k}" ${k === st ? "selected" : ""}>${r}</option>`).join("")}</select></div>
-      <div class="campo"><label for="${id}-px">Próxima ação</label><input id="${id}-px" type="date" data-proxima="${esc(o.cno)}" value="${esc(a.proxima_acao || "")}"></div>
-    </div>`;
+    return `<div class="linha andamento-ficha">${E.negSemBanco ? "" : `<div class="neg-resumo">${resumoNegObra(o.cno)}</div>`}${campoProxima(o)}</div>`;
   }
   function acoesFicha(o) {
     const n = E.notas.get(o.cno) || 0;
@@ -763,8 +690,7 @@
       const encs = encDe(o.cno);
       const opcoes = encs.length ? [] : E.perfis.filter((p) => p.ativo && podeVerUF(p, o.uf));
       const pessoas = encs.map((e) => {
-        const st = (acompDe(o.cno, e.vendedor_id) || {}).status || "nova";
-        return `<span class="pessoa">${esc(nomeDe(e.vendedor_id))} <span class="status" data-s="${st}">${esc(STATUS_NOME[st])}</span>
+        return `<span class="pessoa">${esc(nomeDe(e.vendedor_id))}
           <button type="button" data-remover="${esc(o.cno)}" data-vendedor="${esc(e.vendedor_id)}" aria-label="Tirar de ${esc(nomeDe(e.vendedor_id))}">×</button></span>`;
       }).join("");
       return `<div class="acoes">
@@ -784,7 +710,6 @@
       </div></article>`;
   }
   function atualizarFicha(cno) {
-    if (E.modo === "quadro" && (E.vista === "todas" || E.vista === "minhas") && $("grade")) { aplicar(); renderAbas(); return; }
     const el = document.querySelector(`#grade [data-cno="${CSS.escape(cno)}"]`);
     const o = E.obras.get(cno);
     if (el && o) el.outerHTML = el.classList.contains("linha-obra") ? linha(o) : ficha(o);
@@ -801,7 +726,7 @@
       : `<span>${rot}</span>`;
     return `<div class="cab-lista" aria-hidden="true">
       ${col("Cidade", "cidade")}${col("Obra", "")}${col("Tipo", "")}${col("Área", "area")}${col("Fase", "prioridade")}${E.vista === "todas" ? "" : col("Agora", "")}
-      ${E.vista === "todas" ? col(ehAdmin() ? "Representante" : "Atendimento", "") : col("Andamento", "proxima")}</div>`;
+      ${E.vista === "todas" ? col(ehAdmin() ? "Representante" : "Atendimento", "") : col("Negócios", "proxima")}</div>`;
   }
   function linha(o) {
     const barra = o.pct == null ? "" : `<span class="barra${o.passou ? " passou" : ""}"><i style="width:${Math.min(o.pct, 100).toFixed(0)}%"></i></span>`;
@@ -814,9 +739,8 @@
     if (E.vista === "todas") {
       vend = celulaAtendimento(o);
     } else {
-      const a = acompDe(o.cno, E.eu.id) || {}, st = a.status || "nova";
-      vend = `<select data-status-obra="${esc(o.cno)}" aria-label="Andamento">${STATUS.map(([k, r]) => `<option value="${k}" ${k === st ? "selected" : ""}>${r}</option>`).join("")}</select>
-        ${a.proxima_acao ? `<span class="fraco">próxima ação ${dataBR(a.proxima_acao)}</span>` : ""}`;
+      const a = acompDe(o.cno, E.eu.id) || {};
+      vend = `${E.negSemBanco ? "" : resumoNegObra(o.cno)}${a.proxima_acao ? `<span class="fraco">próxima ação ${dataBR(a.proxima_acao)}</span>` : ""}`;
     }
     const n = E.notas.get(o.cno) || 0;
     return `<div class="linha-obra" data-cno="${esc(o.cno)}" tabindex="0" role="button" aria-label="Abrir ${esc(o.tNome)}">
@@ -840,6 +764,7 @@
       return error.code === "23505" ? undefined : falha(error, "Não foi possível encaminhar");
     }
     E.enc.push({ cno, vendedor_id: vid, encaminhado_em: new Date().toISOString() });
+    E.negocios.forEach((n) => { if (n.cno === cno && negAberto(n)) n.responsavel_id = vid; });
     atualizarFicha(cno);
     toast("Encaminhada para " + nomeDe(vid));
   }
@@ -858,9 +783,9 @@
     }, { onConflict: "cno,vendedor_id" });
     if (error) return falha(error, "Não foi possível salvar");
     E.acomp.set(cno + "|" + E.eu.id, novo);
-    if (E.modo === "quadro" && (E.vista === "todas" || E.vista === "minhas") && $("grade")) aplicar();
-    else if (E.vista === "minhas" && $("chips")) renderChips(baseFiltrada());
-    toast(mudanca.status ? "Andamento: " + STATUS_NOME[mudanca.status] : "Próxima ação salva");
+    if (E.vista === "negocios") aplicarNegocios();
+    else if (E.vista === "minhas" && E.modo === "lista") atualizarFicha(cno);
+    toast("Próxima ação salva");
   }
   // abre a ficha da empresa no CNPJá (site público de consulta de CNPJ), numa nova aba
   function linkCnpja(cnpj) {
@@ -922,8 +847,7 @@
     const encs = encDe(cno);
     const andamento = encs.length ? encs.map((e) => {
       const a = acompDe(cno, e.vendedor_id) || {}, ver = ehAdmin() || e.vendedor_id === E.eu.id;
-      const st = a.status || "nova";
-      return `<div class="pessoa" style="padding-right:12px">${e.vendedor_id === E.eu.id ? "Você" : esc(nomeDe(e.vendedor_id))}${ver ? ` <span class="status" data-s="${st}">${esc(STATUS_NOME[st])}</span>${a.proxima_acao ? ` · próxima ação ${dataBR(a.proxima_acao)}` : ""}` : " está atendendo"}</div>`;
+      return `<div class="pessoa" style="padding-right:12px">${e.vendedor_id === E.eu.id ? "Você" : esc(nomeDe(e.vendedor_id))}${ver ? ` está atendendo${a.proxima_acao ? ` · próxima ação ${dataBR(a.proxima_acao)}` : ""}` : " está atendendo"}</div>`;
     }).join("") : `<p style="margin:0;color:var(--muted)">Ninguém da empresa está atendendo esta obra.</p>`;
     const podeAnotar = ehAdmin() || minha(cno);
     const dlg = $("detalhe");
@@ -934,7 +858,7 @@
       ${h.cidade}
       <div class="conteudo">
         ${h.tipos}${h.resp}${h.local}${blocoTempo(o)}
-        ${minha(cno) ? `<section><h4>Meu andamento</h4>${(E.vistaDialog = true, seletorStatus(o))}</section>` : ""}
+        ${(E.vistaDialog = true, blocoNegocios(o))}
         <section><h4>Atendimento</h4><div class="atribuidos">${andamento}</div>${ehAdmin() ? controleEncaminhar(o) : blocoPesca(o)}</section>
         ${blocoClienteObra(o)}
         ${o.rua && o.ruaDados ? blocoRua(o) : ""}
@@ -1795,31 +1719,453 @@
   let tResize;
   window.addEventListener("resize", () => { clearTimeout(tResize); tResize = setTimeout(() => { if (E.vista === "insights" && I.aba === "mercado" && $("grafico")) renderMercado(); }, 250); });
 
+  // ------------------------------------------------------------ negócios (C1): um por obra e marca, em etapas
+  const NEG_COLS = "id,cno,marca_id,etapa_id,responsavel_id,valor,previsao,observacao,criado_em,atualizado_em,etapa_desde,fechado_em";
+  const PARADO_DIAS = 14, FECHADOS_DIAS = 90;
+  const brlCurto = new Intl.NumberFormat("pt-BR", { style: "currency", currency: "BRL", notation: "compact", maximumFractionDigits: 1 });
+  const nf2 = new Intl.NumberFormat("pt-BR", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  const MESES = ["jan", "fev", "mar", "abr", "mai", "jun", "jul", "ago", "set", "out", "nov", "dez"];
+  const fmtMes = (d) => (d ? MESES[Number(String(d).slice(5, 7)) - 1] + "/" + String(d).slice(0, 4) : "");
+  const mesISO = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-01`;
+  const mesAtual = () => mesISO(new Date(HOJE.getFullYear(), HOJE.getMonth(), 1));
+  const hojeISO = () => `${HOJE.getFullYear()}-${String(HOJE.getMonth() + 1).padStart(2, "0")}-${String(HOJE.getDate()).padStart(2, "0")}`;
+  const etapaDe = (id) => E.etapas.find((e) => e.id === id);
+  const etapasAbertas = () => E.etapas.filter((e) => e.tipo === "aberta");
+  const negDaObra = (cno) => E.negocios.filter((n) => n.cno === cno);
+  const marcaDe = (id) => E.marcas.find((m) => m.id === id);
+  const negAberto = (n) => !n.fechado_em;
+  // campo de mês: navegadores sem <input type="month"> (Safari no computador) mostram texto "mm/aaaa"
+  const temCampoMes = (() => { const i = document.createElement("input"); i.setAttribute("type", "month"); return i.type === "month"; })();
+  const mesParaCampo = (d) => (!d ? "" : temCampoMes ? String(d).slice(0, 7) : `${String(d).slice(5, 7)}/${String(d).slice(0, 4)}`);
+  function campoParaMes(v) {
+    const t = String(v || "").trim(); if (!t) return null;
+    let m = t.match(/^(\d{4})-(\d{1,2})$/); if (m) return Number(m[2]) >= 1 && Number(m[2]) <= 12 ? `${m[1]}-${m[2].padStart(2, "0")}-01` : undefined;
+    m = t.match(/^(\d{1,2})\s*\/\s*(\d{4})$/); if (m) return Number(m[1]) >= 1 && Number(m[1]) <= 12 ? `${m[2]}-${m[1].padStart(2, "0")}-01` : undefined;
+    return undefined;
+  }
+  const valorCurto = (v) => (v == null || v === "" ? "sem valor" : brlCurto.format(Number(v)));
+  async function carregarNegocios() {
+    try {
+      const [et, ng] = await Promise.all([
+        paginar(() => E.sb.from("negocio_etapas").select("id,nome,ordem,tipo").order("ordem").order("id")),
+        paginar(() => E.sb.from("negocios").select(NEG_COLS).order("id")),
+      ]);
+      E.etapas = et; E.negocios = ng; E.negSemBanco = !et.length;
+    } catch (e) {
+      console.warn("negócios ainda não instalados:", e.message || e);
+      E.etapas = []; E.negocios = []; E.negSemBanco = true;
+    }
+  }
+  // situação do negócio: dias na etapa, parado, próxima ação (da obra, de quem atende) vencida, previsão que já passou
+  function sitNeg(n) {
+    const dias = Math.max(0, Math.floor((Date.now() - new Date(n.etapa_desde || n.criado_em).getTime()) / 86400000));
+    const a = acompDe(n.cno, n.responsavel_id) || {}, aberto = negAberto(n);
+    return { aberto, dias, parado: aberto && dias >= PARADO_DIAS, proxima: a.proxima_acao || null,
+      vencida: aberto && !!a.proxima_acao && a.proxima_acao < hojeISO(), atrasada: aberto && !!n.previsao && n.previsao < mesAtual() };
+  }
+  // previsão sugerida: o mês em que a obra entra na janela da marca (ou este mês, se já entrou)
+  function previsaoSugerida(o, m) {
+    if (!o || o.pct == null || !m || !o.data_inicio) return null;
+    const ini = new Date(o.data_inicio + "T00:00:00");
+    const d = new Date(ini.getFullYear(), ini.getMonth() + Math.round((o.prazo * Number(m.fase_ini)) / 100), 1);
+    const hoje = new Date(HOJE.getFullYear(), HOJE.getMonth(), 1);
+    return mesISO(d < hoje ? hoje : d);
+  }
+  // valor digitado: "150.000,00", "150000", "1.234,5" ou "R$ 80 000"
+  function lerValor(s) {
+    const t = String(s || "").replace(/[R$\s]/g, "");
+    if (!t) return null;
+    const n = Number(t.includes(",") ? t.replace(/\./g, "").replace(",", ".") : t.replace(/\.(?=\d{3}(\D|$))/g, ""));
+    return Number.isFinite(n) && n >= 0 ? Math.round(n * 100) / 100 : NaN;
+  }
+  // etapa inicial de um negócio novo: segue o andamento antigo da obra, quando houver
+  function etapaInicial(cno) {
+    const ab = etapasAbertas(); if (!ab.length) return null;
+    const e = encDe(cno)[0], st = ((e && acompDe(cno, e.vendedor_id)) || {}).status;
+    const alvo = { contato: "qualificacao", visita: "qualificacao", proposta: "proposta", fechada: "negociacao" }[st];
+    return (alvo && ab.find((x) => sem(x.nome).startsWith(alvo))) || ab[0];
+  }
+  const ANDAMENTO_ANTIGO = { contato: "Contato feito", visita: "Visita", proposta: "Proposta", fechada: "Fechada", perdida: "Perdida" };
+  // obras em atendimento (minhas, ou de todos para o diretor) que ainda não têm nenhum negócio
+  function obrasSemNegocio() {
+    const com = new Set(E.negocios.map((n) => n.cno)), f = filtrosNeg();
+    return [...new Set(E.enc.filter((e) => (ehAdmin() ? !f.resp || e.vendedor_id === f.resp : e.vendedor_id === E.eu.id)).map((e) => e.cno))]
+      .filter((c) => !com.has(c) && E.obras.has(c)).map((c) => E.obras.get(c));
+  }
+  function resumoNegObra(cno) {
+    const ns = negDaObra(cno);
+    if (!ns.length) return `<span class="fraco">sem negócio</span>`;
+    return `<span class="negs-mini">${ns.slice(0, 3).map((n) => { const m = marcaDe(n.marca_id) || {}, e = etapaDe(n.etapa_id) || {};
+      return `<span class="mini" style="--c:${esc(m.cor || "#8a90a6")}">${esc(m.nome || "Marca")} · ${esc(e.nome || "")}</span>`; }).join("")}${ns.length > 3 ? `<span class="fraco">+${ns.length - 3}</span>` : ""}</span>`;
+  }
+
+  // ---- tela Negócios (quadro)
+  function filtrosNeg() { return (E.filtros.negocios = E.filtros.negocios || { busca: "", marca: "", resp: "", prev: "", uf: "" }); }
+  function renderNegocios() {
+    const c = $("conteudo"), f = filtrosNeg();
+    if (E.negSemBanco) { c.innerHTML = `<div class="aviso info">Os negócios ainda estão sendo instalados no banco. Recarregue a página em alguns minutos.</div>`; return; }
+    const pessoas = ehAdmin() ? E.perfis.filter((p) => p.ativo || E.negocios.some((n) => n.responsavel_id === p.id)) : [];
+    const marcas = E.marcas.filter((m) => m.ativa || E.negocios.some((n) => n.marca_id === m.id));
+    const multi = E.ufs.length > 1, semNeg = obrasSemNegocio();
+    c.innerHTML = `
+      <section class="painel" aria-label="Filtros">
+        <div class="linha">
+          <div class="campo largo"><label for="n-busca">Buscar</label><input id="n-busca" type="search" value="${esc(f.busca)}" placeholder="Obra, cliente, cidade, marca…" autocomplete="off"></div>
+          ${multi ? `<div class="campo"><label for="n-uf">Estado</label><select id="n-uf"><option value="">Todos os estados</option>${E.ufs.map((u) => `<option value="${u}" ${f.uf === u ? "selected" : ""}>${esc(nomeEstado(u))}</option>`).join("")}</select></div>` : ""}
+          <div class="campo"><label for="n-marca">Marca</label><select id="n-marca"><option value="">Todas</option>${marcas.map((m) => `<option value="${m.id}" ${String(f.marca) === String(m.id) ? "selected" : ""}>${esc(m.nome)}</option>`).join("")}</select></div>
+          ${ehAdmin() ? `<div class="campo"><label for="n-resp">Representante</label><select id="n-resp"><option value="">Todas</option>${pessoas.map((p) => `<option value="${esc(p.id)}" ${f.resp === p.id ? "selected" : ""}>${p.id === E.eu.id ? "Você" : esc(p.nome || p.email)}</option>`).join("")}</select></div>` : ""}
+          <div class="campo"><label for="n-prev">Previsão de compra</label><select id="n-prev">${[["", "Todas"], ["atrasada", "Já passou"], ["mes", "Este mês"], ["3m", "Próximos 3 meses"], ["sem", "Sem previsão"]]
+            .map(([v, r]) => `<option value="${v}" ${f.prev === v ? "selected" : ""}>${r}</option>`).join("")}</select></div>
+        </div>
+      </section>
+      <div class="resumo">
+        <span id="n-resumo"></span>
+        <div class="resumo-acoes">
+          ${semNeg.length ? `<button class="btn" type="button" data-sem-negocio>Obras sem negócio (${nf.format(semNeg.length)})</button>` : ""}
+          ${ehAdmin() ? `<button class="btn" type="button" data-etapas>Etapas</button>` : ""}
+        </div>
+      </div>
+      <p class="dica-quadro">Para mudar a etapa, arraste o cartão pela alça ${ico("arrastar")} ou toque nele. Em Ganho e Perdido ficam os fechados nos últimos ${FECHADOS_DIAS} dias.
+        ${E.negocios.length ? "" : " Os negócios nascem nas obras: abra uma obra que você atende e toque em “+ Novo negócio”."}</p>
+      <div class="quadro neg" id="grade"></div>`;
+    aplicarNegocios();
+  }
+  function negFiltrados() {
+    const f = filtrosNeg(), q = sem(f.busca.trim()), mes = mesAtual();
+    const lim3 = mesISO(new Date(HOJE.getFullYear(), HOJE.getMonth() + 3, 1)), corte = Date.now() - FECHADOS_DIAS * 86400000;
+    return E.negocios.filter((n) => {
+      const o = E.obras.get(n.cno);
+      if (n.fechado_em && new Date(n.fechado_em).getTime() < corte) return false;
+      if (f.marca && String(n.marca_id) !== String(f.marca)) return false;
+      if (f.resp && n.responsavel_id !== f.resp) return false;
+      if (f.uf && (!o || o.uf !== f.uf)) return false;
+      if (f.prev === "sem" && n.previsao) return false;
+      if (f.prev === "atrasada" && !(n.previsao && n.previsao < mes && negAberto(n))) return false;
+      if (f.prev === "mes" && n.previsao !== mes) return false;
+      if (f.prev === "3m" && !(n.previsao && n.previsao >= mes && n.previsao < lim3)) return false;
+      if (q) {
+        const cli = (E.cliObra.get(n.cno) || {}).cliente_nome || "", m = marcaDe(n.marca_id);
+        if (!sem([o ? o.busca : n.cno, cli, m ? m.nome : "", nomeDe(n.responsavel_id)].join(" ")).includes(q)) return false;
+      }
+      return true;
+    });
+  }
+  const somaValor = (l) => l.reduce((s, n) => s + (Number(n.valor) || 0), 0);
+  // em aberto: primeiro o que pede atenção, depois a compra mais perto; fechados: os mais recentes primeiro
+  function ordemNeg(a, b) {
+    if (a.fechado_em || b.fechado_em) return String(b.fechado_em || "").localeCompare(String(a.fechado_em || ""));
+    const sa = sitNeg(a), sb = sitNeg(b);
+    return (sb.vencida - sa.vencida) || String(a.previsao || "9999").localeCompare(String(b.previsao || "9999")) || (Number(b.valor) || 0) - (Number(a.valor) || 0);
+  }
+  function aplicarNegocios() {
+    const g = $("grade"); if (!g || E.vista !== "negocios") return;
+    const lista = negFiltrados(), abertos = lista.filter(negAberto), x = g.scrollLeft;
+    $("n-resumo").innerHTML = `<strong id="qtd">${nf.format(abertos.length)}</strong> negócio${abertos.length === 1 ? "" : "s"} em aberto${somaValor(abertos) ? ` · <strong>${esc(brlCurto.format(somaValor(abertos)))}</strong>` : ""}`;
+    g.innerHTML = E.etapas.map((e) => {
+      const cs = lista.filter((n) => n.etapa_id === e.id).sort(ordemNeg), tot = somaValor(cs);
+      return `<section class="coluna${e.tipo !== "aberta" ? " fechada " + e.tipo : ""}" data-etapa="${e.id}" aria-label="${esc(e.nome)}: ${cs.length}">
+        <h3 class="col-cab"><span class="et">${esc(e.nome)}</span><b>${nf.format(cs.length)}</b></h3>
+        <p class="col-total">${tot ? esc(brlCurto.format(tot)) : "&nbsp;"}</p>
+        <div class="col-cards">${cs.map(cartaoNeg).join("") || `<p class="col-vazia">nenhum</p>`}</div></section>`;
+    }).join("");
+    g.scrollLeft = x;
+    if (E.negFoco) { const col = g.querySelector(`[data-etapa="${E.negFoco}"]`); E.negFoco = null; if (col) col.scrollIntoView({ block: "nearest", inline: "start" }); }
+    const d = $("dlg-negocio"); if (d.open && NEG.atual && NEG.atual.id) marcarSelecionada(String(NEG.atual.id), "negocio");
+  }
+  function cartaoNeg(n) {
+    const o = E.obras.get(n.cno), m = marcaDe(n.marca_id) || { nome: "Marca", cor: "#8a90a6" }, s = sitNeg(n);
+    const cli = (E.cliObra.get(n.cno) || {}).cliente_nome;
+    const rod = [s.vencida ? `<span class="q-vencida">ação vencida ${dataBR(s.proxima)}</span>` : s.proxima && s.aberto ? `<span class="fraco">próxima ação ${dataBR(s.proxima)}</span>` : "",
+      s.parado ? `<span class="q-parada">parado há ${s.dias} dias</span>` : "", s.atrasada ? `<span class="q-parada">previsão passou</span>` : ""].join("");
+    return `<div class="card-q card-n${s.vencida || s.parado ? " atencao" : ""}" data-negocio="${n.id}" tabindex="0" role="button" aria-label="Negócio ${esc(m.nome)} em ${esc(o ? o.tNome : n.cno)}">
+      <div class="q-top"><span class="mini" style="--c:${esc(m.cor)}">${esc(m.nome)}</span><span class="q-valor">${esc(valorCurto(n.valor))}</span>
+        <button type="button" class="alca" data-alca aria-label="Arrastar para outra etapa" title="Arrastar">${ico("arrastar")}</button></div>
+      <div class="q-obra">${esc(o ? o.tNome : "Obra " + n.cno)}</div>
+      <div class="q-cli">${cli ? esc(cli) : `<span class="fraco">sem cliente</span>`}</div>
+      <div class="q-sub">${o ? esc(o.tMun || titulo(o.municipio)) : ""}${n.previsao ? `${o ? " · " : ""}compra ${esc(fmtMes(n.previsao))}` : ""}</div>
+      ${ehAdmin() ? `<div class="q-quem">${n.responsavel_id === E.eu.id ? "Você" : esc(nomeDe(n.responsavel_id))}</div>` : ""}
+      ${rod ? `<div class="q-rodape">${rod}</div>` : ""}
+    </div>`;
+  }
+  // depois de criar, mover ou excluir: redesenha o que estiver na tela
+  function depoisNegocio(cno) {
+    renderAbas();
+    if (E.vista === "negocios") aplicarNegocios();
+    else if ((E.vista === "minhas" || E.vista === "todas") && cno) { atualizarFicha(cno); if (E.vista === "minhas" && $("chips")) renderChips(baseFiltrada()); }
+    if (E.vista === "equipe") renderEquipe();
+    const d = $("detalhe"); if (d.open && d.dataset.cno && d.dataset.cno === cno) reabrir();
+  }
+  const erroNeg = (e) => (e && e.code === "P0001" ? e.message
+    : e && (e.code === "42501" || /security|permission/i.test(e.message || "")) ? "Sem permissão para mexer neste negócio."
+    : "Não foi possível salvar o negócio. Tente de novo.");
+  async function moverNegocio(id, etapa) {
+    const n = E.negocios.find((x) => x.id === id), e = etapaDe(etapa);
+    if (!n || !e || n.etapa_id === etapa) return;
+    if (e.tipo === "ganho" && !(Number(n.valor) > 0)) return abrirNegocio({ id, etapa, aviso: "Informe o valor do negócio para marcar como ganho." });
+    const { data, error } = await E.sb.from("negocios").update({ etapa_id: etapa }).eq("id", id).select(NEG_COLS);
+    if (error || !data || !data.length) { if (error && error.code !== "P0001") console.error(error); return toast(erroNeg(error)); }
+    Object.assign(n, data[0]);
+    depoisNegocio(n.cno);
+    toast(`${(marcaDe(n.marca_id) || {}).nome || "Negócio"}: ${e.nome}`);
+  }
+
+  // ---- arrastar: pela alça (toque e caneta) ou pelo cartão inteiro (mouse)
+  const ARR = { card: null, pendente: null, solto: 0 };
+  function iniciarArraste(ev, card) {
+    const r = card.getBoundingClientRect(), fant = card.cloneNode(true);
+    fant.classList.add("fantasma"); fant.removeAttribute("tabindex"); fant.style.width = r.width + "px";
+    document.body.appendChild(fant);
+    Object.assign(ARR, { card, fant, id: Number(card.dataset.negocio), dx: ev.clientX - r.left, dy: ev.clientY - r.top, alvo: null });
+    card.classList.add("arrastando"); document.body.classList.add("arrastando-neg");
+    moverFantasma(ev);
+  }
+  function moverFantasma(ev) {
+    ARR.fant.style.transform = `translate(${ev.clientX - ARR.dx}px, ${ev.clientY - ARR.dy}px) rotate(1.5deg)`;
+    const sob = document.elementFromPoint(ev.clientX, ev.clientY), col = sob && sob.closest("#grade .coluna");
+    if (ARR.alvo !== col) { if (ARR.alvo) ARR.alvo.classList.remove("solta"); ARR.alvo = col; if (col) col.classList.add("solta"); }
+    const g = $("grade"), gr = g.getBoundingClientRect();
+    if (ev.clientX < gr.left + 48) g.scrollLeft -= 16; else if (ev.clientX > gr.right - 48) g.scrollLeft += 16;
+  }
+  function fimArraste(cancelar) {
+    const { card, fant, alvo, id } = ARR;
+    ARR.card = null; ARR.solto = Date.now();
+    fant.remove(); card.classList.remove("arrastando"); document.body.classList.remove("arrastando-neg");
+    if (alvo) alvo.classList.remove("solta");
+    if (!cancelar && alvo) moverNegocio(id, Number(alvo.dataset.etapa));
+  }
+  $("conteudo").addEventListener("pointerdown", (ev) => {
+    if (E.vista !== "negocios" || ev.button > 0 || ARR.card) return;
+    const card = ev.target.closest(".card-n"), alca = ev.target.closest("[data-alca]");
+    if (!card || (ev.pointerType !== "mouse" && !alca)) return;
+    if (alca) { ev.preventDefault(); return iniciarArraste(ev, card); }
+    ARR.pendente = { card, x: ev.clientX, y: ev.clientY };
+  });
+  document.addEventListener("pointermove", (ev) => {
+    if (ARR.pendente && Math.hypot(ev.clientX - ARR.pendente.x, ev.clientY - ARR.pendente.y) > 6) { const p = ARR.pendente; ARR.pendente = null; iniciarArraste(ev, p.card); }
+    if (ARR.card) { ev.preventDefault(); moverFantasma(ev); }
+  });
+  document.addEventListener("pointerup", () => { ARR.pendente = null; if (ARR.card) fimArraste(false); });
+  document.addEventListener("pointercancel", () => { ARR.pendente = null; if (ARR.card) fimArraste(true); });
+  // no toque, a alça segura a rolagem enquanto arrasta
+  document.addEventListener("touchmove", (ev) => { if (ARR.card) ev.preventDefault(); }, { passive: false });
+
+  // ---- janela do negócio: criar (a partir da obra) ou editar
+  const NEG = { atual: null };
+  function abrirNegocio(op) {
+    const n = op.id ? E.negocios.find((x) => x.id === op.id) : null;
+    const cno = n ? n.cno : op.cno, o = E.obras.get(cno);
+    if (!n && !cno) return;
+    NEG.atual = { id: n ? n.id : null, cno };
+    const pode = !n || ehAdmin() || n.responsavel_id === E.eu.id;
+    const cli = (E.cliObra.get(cno) || {}).cliente_nome, m0 = n && marcaDe(n.marca_id);
+    $("neg-titulo").textContent = n ? `Negócio ${m0 ? m0.nome : ""}` : "Novo negócio";
+    $("neg-obra").innerHTML = `<b>${esc(o ? o.tNome : cno)}</b>${o ? ` · ${esc(o.tMun || titulo(o.municipio))}` : ""}<br>
+      <span class="fraco">${cli ? "Cliente: " + esc(cli) : "Obra sem cliente definido"}${n && ehAdmin() ? ` · com ${n.responsavel_id === E.eu.id ? "você" : esc(nomeDe(n.responsavel_id))}` : ""}</span>`;
+    const usadas = new Set(negDaObra(cno).map((x) => x.marca_id)), livres = E.marcas.filter((m) => m.ativa && !usadas.has(m.id));
+    $("neg-marca-campo").hidden = !!n;
+    $("neg-marca").innerHTML = livres.map((m) => `<option value="${m.id}">${esc(m.nome)}${m.descricao ? " · " + esc(m.descricao) : ""}</option>`).join("");
+    const ets = n ? E.etapas : etapasAbertas(), et = op.etapa || (n ? n.etapa_id : (etapaInicial(cno) || {}).id);
+    $("neg-etapa").innerHTML = ets.map((e) => `<option value="${e.id}" ${e.id === et ? "selected" : ""}>${esc(e.nome)}</option>`).join("");
+    $("neg-valor").value = n && n.valor != null ? nf2.format(Number(n.valor)) : "";
+    $("neg-obs").value = n ? n.observacao || "" : "";
+    if (!temCampoMes) { $("neg-previsao").type = "text"; $("neg-previsao").placeholder = "mm/aaaa"; $("neg-previsao").inputMode = "numeric"; }
+    $("neg-previsao").value = n ? mesParaCampo(n.previsao) : mesParaCampo(previsaoSugerida(o, marcaDe(Number($("neg-marca").value))));
+    dicaPrevisao();
+    const antigo = !n && ANDAMENTO_ANTIGO[((acompDe(cno, (encDe(cno)[0] || {}).vendedor_id) || {}).status)];
+    $("neg-antigo").hidden = !antigo; $("neg-antigo").textContent = antigo ? `Andamento antigo desta obra: ${antigo}. A etapa já vem escolhida a partir dele.` : "";
+    ["neg-etapa", "neg-valor", "neg-previsao", "neg-obs", "neg-salvar"].forEach((id) => ($(id).disabled = !pode));
+    $("neg-salvar").textContent = n ? "Salvar" : "Criar negócio";
+    $("neg-excluir").hidden = !n || !(ehAdmin() || (n.responsavel_id === E.eu.id && !n.fechado_em));
+    $("neg-excluir").dataset.confirmar = ""; $("neg-excluir").textContent = "Excluir negócio";
+    $("neg-erro").textContent = op.aviso || ""; $("neg-erro").hidden = !op.aviso;
+    const dlg = $("dlg-negocio"); if (!dlg.open) dlg.showModal();
+    if (op.aviso) $("neg-valor").focus();
+    if (E.vista === "negocios" && n) marcarSelecionada(String(n.id), "negocio");
+  }
+  function dicaPrevisao() {
+    const c = NEG.atual; if (!c) return;
+    const n = c.id && E.negocios.find((x) => x.id === c.id), o = E.obras.get(c.cno);
+    const m = n ? marcaDe(n.marca_id) : marcaDe(Number($("neg-marca").value)), s = previsaoSugerida(o, m);
+    const jan = m ? `janela da ${m.nome} (${nf.format(Number(m.fase_ini))}% a ${nf.format(Number(m.fase_fim))}% do prazo)` : "";
+    $("neg-dica").textContent = !m ? "" : !s ? "Sem data de início da obra: preencha a previsão pelo que o cliente disser."
+      : o.pct >= Number(m.fase_fim) ? `A obra já passou da ${jan}: confirme a previsão com o cliente.`
+      : o.pct >= Number(m.fase_ini) ? `A obra está na ${jan} agora: a compra pode sair já.`
+      : `Pela ${jan}, a compra cai por volta de ${fmtMes(s)}.`;
+  }
+  $("neg-marca").addEventListener("change", () => {
+    const o = NEG.atual && E.obras.get(NEG.atual.cno), s = previsaoSugerida(o, marcaDe(Number($("neg-marca").value)));
+    $("neg-previsao").value = mesParaCampo(s); dicaPrevisao();
+  });
+  async function salvarNegocio() {
+    const c = NEG.atual; if (!c) return;
+    const erro = (t) => { $("neg-erro").textContent = t; $("neg-erro").hidden = false; };
+    const v = lerValor($("neg-valor").value);
+    if (Number.isNaN(v)) return erro("Valor inválido. Escreva, por exemplo, 150.000,00.");
+    const prev = campoParaMes($("neg-previsao").value);
+    if (prev === undefined) return erro("Previsão de compra: escolha o mês e o ano (por exemplo, 03/2027).");
+    const obs = $("neg-obs").value.trim() || null, etapa = Number($("neg-etapa").value);
+    const e = etapaDe(etapa);
+    if (e && e.tipo === "ganho" && !(v > 0)) return erro("Informe o valor do negócio para marcar como ganho.");
+    const btn = $("neg-salvar"); btn.disabled = true;
+    try {
+      if (c.id) {
+        const { data, error } = await E.sb.from("negocios").update({ etapa_id: etapa, valor: v, previsao: prev, observacao: obs }).eq("id", c.id).select(NEG_COLS);
+        if (error || !data || !data.length) { if (error && error.code !== "P0001") console.error(error); return erro(erroNeg(error)); }
+        Object.assign(E.negocios.find((x) => x.id === c.id), data[0]);
+        toast("Negócio salvo");
+      } else {
+        const marca = Number($("neg-marca").value);
+        if (!marca) return erro("Escolha a marca do negócio.");
+        const r = await E.sb.rpc("criar_negocio", { p_cno: c.cno, p_marca: marca, p_etapa: etapa, p_valor: v, p_previsao: prev, p_obs: obs });
+        if (r.error) { if (r.error.code !== "P0001") console.error(r.error); return erro(erroNeg(r.error)); }
+        const id = Array.isArray(r.data) ? r.data[0] : r.data;
+        const { data, error } = await E.sb.from("negocios").select(NEG_COLS).eq("id", id);
+        if (error) throw error;
+        E.negocios.push(...data);
+        toast(`Negócio ${(marcaDe(marca) || {}).nome || ""} criado`);
+      }
+      $("dlg-negocio").close();
+      depoisNegocio(c.cno);
+    } catch (e) { console.error(e); erro("Não foi possível salvar o negócio. Tente de novo."); }
+    finally { btn.disabled = false; }
+  }
+  async function excluirNegocio() {
+    const c = NEG.atual, b = $("neg-excluir"); if (!c || !c.id) return;
+    if (b.dataset.confirmar !== "1") { b.dataset.confirmar = "1"; b.textContent = "Toque de novo para excluir"; return; }
+    const { data, error } = await E.sb.from("negocios").delete().eq("id", c.id).select("id");
+    if (error || !data || !data.length) { if (error) console.error(error); $("neg-erro").textContent = erroNeg(error); $("neg-erro").hidden = false; return; }
+    E.negocios = E.negocios.filter((x) => x.id !== c.id);
+    $("dlg-negocio").close(); depoisNegocio(c.cno); toast("Negócio excluído");
+  }
+  $("neg-salvar").addEventListener("click", salvarNegocio);
+  $("neg-excluir").addEventListener("click", excluirNegocio);
+  $("neg-ver-obra").addEventListener("click", () => { const c = NEG.atual; $("dlg-negocio").close(); if (c) abrirDetalhe(c.cno); });
+  $("dlg-negocio").addEventListener("close", () => { NEG.atual = null; if (E.vista === "negocios") marcarSelecionada(null); });
+  $("form-negocio").addEventListener("submit", (ev) => { if (ev.submitter && ev.submitter.value === "cancelar") return; ev.preventDefault(); salvarNegocio(); });
+
+  // ---- bloco "Negócios" no painel da obra
+  function blocoNegocios(o) {
+    if (E.negSemBanco) return minha(o.cno) ? `<section><h4>Próxima ação</h4>${campoProxima(o)}</section>` : "";
+    const encs = encDe(o.cno), ns = negDaObra(o.cno), pode = encs.length > 0 && (ehAdmin() || minha(o.cno));
+    if (!ns.length && !pode && !minha(o.cno)) return "";
+    const usadas = new Set(ns.map((n) => n.marca_id)), livres = E.marcas.filter((m) => m.ativa && !usadas.has(m.id));
+    const linhas = ns.map((n) => { const m = marcaDe(n.marca_id) || {}, e = etapaDe(n.etapa_id) || {};
+      return `<button type="button" class="neg-linha" data-abrir-negocio="${n.id}"><span class="mini" style="--c:${esc(m.cor || "#8a90a6")}">${esc(m.nome || "Marca")}</span>
+        <span class="et-pill ${esc(e.tipo || "")}">${esc(e.nome || "")}</span><span class="v">${esc(valorCurto(n.valor))}</span>
+        <span class="fraco">${n.previsao ? "compra " + esc(fmtMes(n.previsao)) : ""}</span></button>`; }).join("");
+    return `<section><h4>Negócios</h4>
+      ${linhas ? `<div class="negs-obra">${linhas}</div>` : `<p class="fraco" style="margin:0">${encs.length ? "Nenhum negócio nesta obra ainda. Crie um para cada marca que você vai vender aqui." : "Pesque ou encaminhe a obra para criar negócios."}</p>`}
+      ${pode && livres.length && etapasAbertas().length ? `<div class="linha"><button class="btn" type="button" data-novo-negocio="${esc(o.cno)}">+ Novo negócio</button></div>` : ""}
+      ${minha(o.cno) ? campoProxima(o) : ""}</section>`;
+  }
+  function campoProxima(o) {
+    const a = acompDe(o.cno, E.eu.id) || {}, id = "px" + o.cno + (E.vistaDialog ? "d" : "");
+    return `<div class="campo campo-proxima"><label for="${id}">Próxima ação na obra</label><input id="${id}" type="date" data-proxima="${esc(o.cno)}" value="${esc(a.proxima_acao || "")}"></div>`;
+  }
+
+  // ---- etapas (só o diretor): criar, renomear, reordenar, excluir
+  async function recarregarEtapas() {
+    const { data, error } = await E.sb.from("negocio_etapas").select("id,nome,ordem,tipo").order("ordem").order("id");
+    if (!error && data) E.etapas = data;
+  }
+  function abrirEtapas() { $("etapas-erro").hidden = true; $("etapa-nova").value = ""; desenharEtapas(); $("dlg-etapas").showModal(); }
+  function desenharEtapas(excluindo) {
+    const ab = etapasAbertas(), cont = (id) => E.negocios.filter((n) => n.etapa_id === id).length;
+    $("etapas-lista").innerHTML = ab.map((e, i) => `<div class="etapa-ed" data-etapa-ed="${e.id}">
+        <span class="n-et">${i + 1}</span>
+        <input type="text" value="${esc(e.nome)}" maxlength="40" data-renomear-etapa="${e.id}" aria-label="Nome da etapa ${i + 1}">
+        <span class="fraco qt">${cont(e.id) ? nf.format(cont(e.id)) + " neg." : ""}</span>
+        <button type="button" class="btn discreto" data-subir-etapa="${e.id}" ${i === 0 ? "disabled" : ""} aria-label="Subir ${esc(e.nome)}">↑</button>
+        <button type="button" class="btn discreto" data-descer-etapa="${e.id}" ${i === ab.length - 1 ? "disabled" : ""} aria-label="Descer ${esc(e.nome)}">↓</button>
+        <button type="button" class="btn discreto" data-excluir-etapa="${e.id}" ${ab.length < 2 ? "disabled" : ""}>Excluir</button>
+        ${excluindo === e.id ? `<div class="mover-et"><label for="et-destino">Os ${nf.format(cont(e.id))} negócios desta etapa vão para</label>
+          <select id="et-destino">${ab.filter((x) => x.id !== e.id).map((x) => `<option value="${x.id}">${esc(x.nome)}</option>`).join("")}</select>
+          <button type="button" class="btn primario" data-confirmar-excluir-etapa="${e.id}">Excluir etapa</button></div>` : ""}
+      </div>`).join("") + E.etapas.filter((e) => e.tipo !== "aberta").map((e) => `<div class="etapa-ed fixa"><span class="n-et">✓</span><span>${esc(e.nome)}</span><span class="fraco">fixa</span></div>`).join("");
+    $("etapa-nova").disabled = $("etapa-add").disabled = ab.length >= 10;
+  }
+  async function acaoEtapa(fn) {
+    $("etapas-erro").hidden = true;
+    try {
+      const r = await fn();
+      if (r && r.error) {
+        if (r.error.code !== "P0001" && r.error.code !== "23505") console.error(r.error);
+        $("etapas-erro").textContent = r.error.code === "23505" ? "Já existe uma etapa com esse nome." : erroNeg(r.error).replace("negócio", "etapa");
+        $("etapas-erro").hidden = false;
+      }
+    } catch (e) { console.error(e); $("etapas-erro").textContent = "Não foi possível mudar as etapas. Tente de novo."; $("etapas-erro").hidden = false; }
+    await recarregarEtapas(); desenharEtapas();
+    if (E.vista === "negocios") aplicarNegocios();
+  }
+  $("dlg-etapas").addEventListener("click", (ev) => {
+    const t = ev.target, ab = etapasAbertas().map((e) => e.id);
+    const sobe = t.closest("[data-subir-etapa]"), desce = t.closest("[data-descer-etapa]");
+    if (sobe || desce) {
+      const id = Number((sobe || desce).dataset.subirEtapa || (sobe || desce).dataset.descerEtapa), i = ab.indexOf(id), j = sobe ? i - 1 : i + 1;
+      if (j < 0 || j >= ab.length) return;
+      [ab[i], ab[j]] = [ab[j], ab[i]];
+      return acaoEtapa(() => E.sb.rpc("ordenar_etapas", { p_ids: ab }));
+    }
+    const ex = t.closest("[data-excluir-etapa]");
+    if (ex) {
+      const id = Number(ex.dataset.excluirEtapa);
+      if (E.negocios.some((n) => n.etapa_id === id)) return desenharEtapas(id);
+      return acaoEtapa(() => E.sb.rpc("excluir_etapa", { p_id: id, p_destino: null }));
+    }
+    const cf = t.closest("[data-confirmar-excluir-etapa]");
+    if (cf) {
+      const id = Number(cf.dataset.confirmarExcluirEtapa), destino = Number($("et-destino").value);
+      return acaoEtapa(async () => {
+        const r = await E.sb.rpc("excluir_etapa", { p_id: id, p_destino: destino });
+        if (!r.error) { E.negocios.forEach((n) => { if (n.etapa_id === id) { n.etapa_id = destino; n.etapa_desde = new Date().toISOString(); } }); }
+        return r;
+      });
+    }
+    if (t.id === "etapa-add") {
+      const nome = $("etapa-nova").value.trim(); if (!nome) return $("etapa-nova").focus();
+      return acaoEtapa(async () => { const r = await E.sb.from("negocio_etapas").insert({ nome }); if (!r.error) $("etapa-nova").value = ""; return r; });
+    }
+  });
+  $("dlg-etapas").addEventListener("change", (ev) => {
+    const t = ev.target.closest("[data-renomear-etapa]"); if (!t) return;
+    const id = Number(t.dataset.renomearEtapa), nome = t.value.trim(), e = etapaDe(id);
+    if (!nome || !e || nome === e.nome) { t.value = e ? e.nome : t.value; return; }
+    acaoEtapa(() => E.sb.from("negocio_etapas").update({ nome }).eq("id", id));
+  });
+  $("dlg-etapas").addEventListener("keydown", (ev) => { if (ev.key === "Enter" && ev.target.id === "etapa-nova") { ev.preventDefault(); $("etapa-add").click(); } });
+
   // ------------------------------------------------------------ equipe (admin)
+  // negócios de cada pessoa por etapa, mais os sinais de atenção (parados, obras sem negócio, ações vencidas)
   function painelEquipe() {
     E.eqGrupos = new Map();
-    const pessoas = E.perfis.filter((p) => p.ativo).map((p) => ({ p,
-      cards: E.enc.filter((e) => e.vendedor_id === p.id && E.obras.has(e.cno)).map((e) => ({ o: E.obras.get(e.cno), s: situacao(e.cno, p.id) })) }))
-      .filter((x) => x.cards.length || x.p.papel === "representante")
-      .sort((a, b) => b.cards.length - a.cards.length || (a.p.nome || "").localeCompare(b.p.nome || ""));
-    const grupos = [...STATUS.map(([k, r]) => [k, r, (c) => c.s.st === k]),
-      ["parada", `Paradas (${PARADA_DIAS}+ dias)`, (c) => c.s.parada], ["vencida", "Ações vencidas", (c) => c.s.vencida], ["total", "Total", () => true]];
-    const cel = (x, k, rot, teste) => {
-      const lista = x.cards.filter(teste);
+    if (E.negSemBanco) return "";
+    const corte = Date.now() - FECHADOS_DIAS * 86400000;
+    const pessoas = E.perfis.filter((p) => p.ativo || E.negocios.some((n) => n.responsavel_id === p.id)).map((p) => ({ p,
+      negs: E.negocios.filter((n) => n.responsavel_id === p.id),
+      obras: [...new Set(E.enc.filter((e) => e.vendedor_id === p.id && E.obras.has(e.cno)).map((e) => e.cno))].map((c) => E.obras.get(c)) }))
+      .filter((x) => x.negs.length || x.obras.length || x.p.papel === "representante")
+      .sort((a, b) => b.negs.length - a.negs.length || b.obras.length - a.obras.length || (a.p.nome || "").localeCompare(b.p.nome || ""));
+    const grupos = [...E.etapas.map((e) => ["e" + e.id, e.nome, (x) => x.negs.filter((n) => n.etapa_id === e.id && (e.tipo === "aberta" || new Date(n.fechado_em).getTime() >= corte)), "neg", e]),
+      ["parado", `Parados (${PARADO_DIAS}+ dias)`, (x) => x.negs.filter((n) => sitNeg(n).parado), "neg"],
+      ["semneg", "Obras sem negócio", (x) => x.obras.filter((o) => !negDaObra(o.cno).length), "obra"],
+      ["vencida", "Ações vencidas", (x) => x.obras.filter((o) => { const a = acompDe(o.cno, x.p.id) || {}; return a.proxima_acao && a.proxima_acao < hojeISO(); }), "obra"]];
+    const cel = (x, [k, rot, teste, tipo, et]) => {
+      const lista = teste(x);
       if (!lista.length) return `<td class="n zero">–</td>`;
-      const nome = x.p.nome || x.p.email;
-      E.eqGrupos.set(x.p.id + "|" + k, { titulo: `${nome}: ${rot.toLowerCase()}`, sub: `${nf.format(lista.length)} obra${lista.length === 1 ? "" : "s"} · toque para abrir`, obras: lista.map((c) => c.o) });
-      const alerta = (k === "parada" || k === "vencida") ? " alerta-eq" : "";
-      return `<td class="n"><button type="button" class="num-eq${alerta}" data-eq="${esc(x.p.id + "|" + k)}">${nf.format(lista.length)}</button></td>`;
+      const nome = x.p.nome || x.p.email, alerta = ["parado", "vencida", "semneg"].includes(k) ? " alerta-eq" : "";
+      if (tipo === "obra") E.eqGrupos.set(x.p.id + "|" + k, { titulo: `${nome}: ${rot.toLowerCase()}`, sub: `${nf.format(lista.length)} obra${lista.length === 1 ? "" : "s"} · toque para abrir`, obras: lista });
+      const dado = tipo === "obra" ? `data-eq="${esc(x.p.id + "|" + k)}"` : `data-eq-neg="${esc(x.p.id)}" data-etapa-foco="${et ? et.id : ""}"`;
+      return `<td class="n"><button type="button" class="num-eq${alerta}" ${dado}>${nf.format(lista.length)}</button></td>`;
     };
-    if (!pessoas.length) return `<section class="cartao-viz"><div class="cab-viz"><h2>Andamento da equipe</h2><p>Nenhuma obra encaminhada ainda.</p></div></section>`;
+    if (!pessoas.length) return `<section class="cartao-viz"><div class="cab-viz"><h2>Negócios da equipe</h2><p>Nenhuma obra em atendimento ainda.</p></div></section>`;
     return `<section class="cartao-viz">
-      <div class="cab-viz"><h2>Andamento da equipe</h2>
-        <p>Obras encaminhadas a cada representante, por etapa. Toque num número para ver as obras, ou no nome para abrir o quadro dela.
-        “Parada” = sem movimentação há ${PARADA_DIAS} dias ou mais (fora as fechadas e perdidas).</p></div>
+      <div class="cab-viz"><h2>Negócios da equipe</h2>
+        <p>Negócios de cada pessoa, por etapa (Ganho e Perdido contam os fechados nos últimos ${FECHADOS_DIAS} dias). Toque num número ou no nome para abrir os negócios.
+        “Parado” = há ${PARADO_DIAS} dias ou mais na mesma etapa.</p></div>
       <div class="tabela-viz"><table class="t-eq">
-        <thead><tr><th>Representante</th>${grupos.map(([k, r]) => `<th class="n">${k.length > 0 && STATUS_NOME[k] ? `<span class="status" data-s="${k}">${esc(r)}</span>` : esc(r)}</th>`).join("")}</tr></thead>
-        <tbody>${pessoas.map((x) => `<tr><th scope="row"><button type="button" class="link-cidade" data-eq-quadro="${esc(x.p.id)}">${esc(x.p.nome || x.p.email)}</button></th>${grupos.map(([k, r, t]) => cel(x, k, r, t)).join("")}</tr>`).join("")}</tbody>
+        <thead><tr><th>Pessoa</th>${grupos.map(([, r]) => `<th class="n">${esc(r)}</th>`).join("")}<th class="n">Em aberto</th></tr></thead>
+        <tbody>${pessoas.map((x) => `<tr><th scope="row"><button type="button" class="link-cidade" data-eq-neg="${esc(x.p.id)}" data-etapa-foco="">${esc(x.p.nome || x.p.email)}</button></th>${grupos.map((g) => cel(x, g)).join("")}
+          <td class="n">${somaValor(x.negs.filter(negAberto)) ? esc(brlCurto.format(somaValor(x.negs.filter(negAberto)))) : "–"}</td></tr>`).join("")}</tbody>
       </table></div></section>`;
   }
   // ------------------------------------------------------------ pescar obra, cliente da obra e obra de rua (B3)
@@ -1867,7 +2213,7 @@
   // depois de pescar, devolver, cadastrar obra de rua ou juntar: busca de novo quem atende e o cliente de cada obra
   async function recarregarAtendimento() {
     E.enc = await paginar(() => E.sb.from("encaminhamentos").select("cno,vendedor_id,encaminhado_em,encaminhado_por").order("cno"));
-    await carregarClientes(); await carregarLigacoes();
+    await carregarClientes(); await carregarLigacoes(); await carregarNegocios();
     [...E.obras.keys()].filter((k) => k.startsWith("R")).forEach((k) => E.obras.delete(k));
     (await carregarRua()).forEach((o) => { calcular(o); o.nova = false; E.obras.set(o.cno, o); });
     const faltam = [...new Set(E.enc.map((e) => e.cno))].filter((c) => !c.startsWith("R") && !E.obras.has(c));
@@ -1891,8 +2237,8 @@
   function celulaAtendimento(o) {
     const encs = encDe(o.cno);
     if (encs.length) return encs.map((e) => {
-      const meu = e.vendedor_id === E.eu.id, ver = ehAdmin() || meu, st = (acompDe(o.cno, e.vendedor_id) || {}).status || "nova";
-      return `<span class="quem">${meu && !ehAdmin() ? "Você" : esc(nomeDe(e.vendedor_id))}${ver ? ` <span class="status" data-s="${st}">${esc(STATUS_NOME[st])}</span>` : ""}</span>`;
+      const meu = e.vendedor_id === E.eu.id;
+      return `<span class="quem">${meu && !ehAdmin() ? "Você" : esc(nomeDe(e.vendedor_id))}</span>`;
     }).join("");
     if (ehAdmin()) {
       const opcoes = E.perfis.filter((p) => p.ativo && podeVerUF(p, o.uf));
@@ -1999,6 +2345,7 @@
   async function devolverObra(cno) {
     if (!confirm("Devolver esta obra ao radar? Ela fica livre para outra pessoa da empresa pescar.")) return;
     const { data, error } = await E.sb.from("encaminhamentos").delete().eq("cno", cno).eq("vendedor_id", E.eu.id).select("cno");
+    if (error && error.code === "P0001") return toast(error.message);
     if (error || !data || !data.length) { if (error) console.error(error); return toast("Não foi possível devolver. Só a obra que você pescou pode ser devolvida; as encaminhadas, o diretor tira."); }
     await recarregarAtendimento();
     toast("Obra devolvida ao radar.");
@@ -2404,7 +2751,8 @@
     const r = await E.sb.from("clientes").update({ dono_id: novo }).eq("id", c.id).select("id");
     if (r.error || !r.data || !r.data.length) { if (r.error) console.error(r.error); return toast(erroCliente(r.error)); }
     await carregarClientes();
-    toast(`${c.nomeVer} agora é de ${nomeDe(novo)}.`);
+    if (!E.negSemBanco || E.enc.length) await recarregarAtendimento();
+    toast(`${c.nomeVer} agora é de ${nomeDe(novo)}. As obras dele que ${nomeDe(c.dono_id)} atendia e os negócios em aberto foram junto.`);
     if (E.vista === "clientes") aplicarClientes();
     abrirCliente(c.id);
   }
@@ -2525,6 +2873,7 @@
     renderAbas();
   }
   const erroMarca = (e) => (e && e.code === "23505" ? "Já existe uma marca com esse nome."
+    : e && e.code === "23503" ? "Esta marca tem negócios. Para tirá-la das obras, desmarque “ativa” em vez de excluir."
     : e && (e.code === "42501" || /security|permission/i.test(e.message || "")) ? "Só o diretor da empresa pode mudar as marcas."
     : "Não foi possível salvar a marca. Tente de novo.");
   async function salvarMarca() {
@@ -2555,7 +2904,7 @@
     const m = marcaEditando; if (!m) return;
     if (!confirm(`Excluir a marca ${m.nome}? Ela sai das obras e do Insights. Para só esconder, desmarque "ativa".`)) return;
     const r = await E.sb.from("marcas").delete().eq("id", m.id).select("id");
-    if (r.error || !r.data || !r.data.length) { if (r.error) console.error(r.error); return toast(erroMarca(r.error)); }
+    if (r.error || !r.data || !r.data.length) { if (r.error && r.error.code !== "23503") console.error(r.error); return toast(erroMarca(r.error)); }
     await recarregarMarcas();
     $("dlg-marca").close();
     toast(`${m.nome} excluída.`);
@@ -2564,8 +2913,8 @@
   function renderEquipe() {
     const linhas = E.perfis.map((p) => {
       const obras = new Set(E.enc.filter((e) => e.vendedor_id === p.id).map((e) => e.cno));
-      const cont = {}; obras.forEach((c) => { const s = (acompDe(c, p.id) || {}).status || "nova"; cont[s] = (cont[s] || 0) + 1; });
-      const resumo = STATUS.filter(([k]) => cont[k]).map(([k, r]) => `<span class="status" data-s="${k}">${r} ${cont[k]}</span>`).join(" ");
+      const nNeg = E.negocios.filter((n) => n.responsavel_id === p.id && negAberto(n)).length;
+      const resumo = E.negSemBanco || !nNeg ? "" : `${nf.format(nNeg)} em aberto`;
       const euMesmo = p.id === E.eu.id, travado = euMesmo || (p.plataforma && !E.eu.plataforma);
       const area = E.areaConta || [];
       const estados = p.plataforma ? `<span class="fraco">Todos os estados da base</span>`
@@ -2604,7 +2953,7 @@
       <div class="titulo-acao"><h2 class="titulo-sec">Pessoas e acessos</h2>
         <button class="btn primario" type="button" data-add-pessoa>Adicionar pessoa</button></div>
       <div class="tabela"><table>
-        <thead><tr><th>Pessoa</th><th>Papel</th><th>Acesso</th><th>Estados</th><th class="n">Obras</th><th>Andamento</th><th>Senha</th></tr></thead>
+        <thead><tr><th>Pessoa</th><th>Papel</th><th>Acesso</th><th>Estados</th><th class="n">Obras</th><th>Negócios</th><th>Senha</th></tr></thead>
         <tbody>${linhas}</tbody></table></div>
       <div class="explica">
         <b>Como dar acesso a alguém</b>
@@ -3225,6 +3574,7 @@
   let tBusca;
   conteudo.addEventListener("input", (ev) => {
     if (ev.target.id === "c-busca") { filtrosClientes().busca = ev.target.value; clearTimeout(tBusca); tBusca = setTimeout(aplicarClientes, 180); return; }
+    if (ev.target.id === "n-busca") { filtrosNeg().busca = ev.target.value; clearTimeout(tBusca); tBusca = setTimeout(aplicarNegocios, 180); return; }
     if (ev.target.id === "imp-busca") { IMP.f.busca = ev.target.value; clearTimeout(tBusca); tBusca = setTimeout(aplicarImp, 180); return; }
     if (ev.target.id === "f-busca") { E.filtros[E.vista].busca = ev.target.value; clearTimeout(tBusca); tBusca = setTimeout(E.vista === "construtoras" ? aplicarConstrutoras : aplicar, 180); }
   });
@@ -3233,13 +3583,13 @@
     const mapa = { "f-mun": "mun", "f-dest": "dest", "f-enc": "enc", "f-ordem": "ordem", "f-papel": "papel", "f-area": "area", "f-origem": "origem" };
     if (E.vista === "insights") return mudouInsights(t);
     if (E.vista === "importacao") return mudouImportacao(t);
+    if (E.vista === "negocios") { const k = { "n-marca": "marca", "n-resp": "resp", "n-prev": "prev", "n-uf": "uf" }[t.id]; if (k) { filtrosNeg()[k] = t.value; aplicarNegocios(); } return; }
     if (E.vista === "clientes") { const fc = filtrosClientes(), k = { "c-tipo": "tipo", "c-dono": "dono", "c-ordem": "ordem" }[t.id]; if (k) { fc[k] = t.value; aplicarClientes(); } return; }
     if (t.id === "f-salvas") { f.salvas = t.checked; return E.vista === "construtoras" ? aplicarConstrutoras() : aplicar(); }
     if (t.id === "f-uf") { f.uf = t.value; f.mun = ""; return renderVista(); }
     if (mapa[t.id] && E.vista === "construtoras") { f[mapa[t.id]] = t.value; return aplicarConstrutoras(); }
     if (mapa[t.id]) { f[mapa[t.id]] = t.value; return aplicar(); }
     if (t.dataset.encaminhar && t.value) return encaminhar(t.dataset.encaminhar, t.value);
-    if (t.dataset.statusObra) return salvarAcomp(t.dataset.statusObra, { status: t.value });
     if (t.dataset.proxima !== undefined && t.matches("[data-proxima]")) return salvarAcomp(t.dataset.proxima, { proxima_acao: t.value || null });
     if (t.dataset.papel) return alterarPerfil(t.dataset.papel, { papel: t.value });
     if (t.dataset.ativo) return alterarPerfil(t.dataset.ativo, { ativo: t.checked });
@@ -3250,6 +3600,12 @@
     if (t.closest("[data-tirar-especial]")) { E.filtros[E.vista].especial = ""; return aplicar(); }
     if (E.vista === "insights" && cliqueInsights(t)) return;
     if (E.vista === "importacao" && cliqueImportacao(t)) return;
+    if (E.vista === "negocios") {
+      if (t.closest("[data-sem-negocio]")) return abrirListaObras("Obras em atendimento sem negócio", "Abra a obra e toque em “+ Novo negócio” para cada marca.", obrasSemNegocio());
+      if (t.closest("[data-etapas]")) return abrirEtapas();
+      const cn = t.closest(".card-n");
+      if (cn) { if (!t.closest("[data-alca]") && Date.now() - ARR.solto > 350) abrirNegocio({ id: Number(cn.dataset.negocio) }); return; }
+    }
     const chipJ = t.closest("[data-filtro-janela]"); if (chipJ) { E.filtros[E.vista].janela = chipJ.dataset.filtroJanela; return aplicar(); }
     const chipS = t.closest("[data-filtro-status]"); if (chipS) { E.filtros[E.vista].status = chipS.dataset.filtroStatus; return aplicar(); }
     const det = t.closest("[data-detalhe]"); if (det) return abrirDetalhe(det.dataset.detalhe);
@@ -3276,17 +3632,16 @@
     if (t.closest("[data-nova-rua]")) return abrirRua(null);
     const lin = t.closest(".linha-obra");
     if (lin && !t.closest("select, button, a, input, label")) return abrirDetalhe(lin.dataset.cno);
-    const card = t.closest(".card-q"); if (card) return abrirDetalhe(card.dataset.cno);
     const eq = t.closest("[data-eq]"); if (eq && E.eqGrupos) { const g = E.eqGrupos.get(eq.dataset.eq); if (g) return abrirListaObras(g.titulo, g.sub, g.obras); }
-    const eqq = t.closest("[data-eq-quadro]");
-    if (eqq) {
-      const f = (E.filtros.todas = E.filtros.todas || filtrosPadrao("todas"));
-      f.enc = eqq.dataset.eqQuadro; E.modo = "quadro"; gravarModo(E.modo);
-      location.hash = "#todas"; return;
+    const eqn = t.closest("[data-eq-neg]");
+    if (eqn) {
+      const fn = filtrosNeg(); Object.assign(fn, { resp: eqn.dataset.eqNeg, busca: "", marca: "", prev: "", uf: "" });
+      E.negFoco = Number(eqn.dataset.etapaFoco) || null; location.hash = "#negocios"; return;
     }
   });
   conteudo.addEventListener("keydown", (ev) => {
-    if ((ev.key === "Enter" || ev.key === " ") && ev.target.classList && (ev.target.classList.contains("linha-obra") || ev.target.classList.contains("card-q"))) { ev.preventDefault(); abrirDetalhe(ev.target.dataset.cno); }
+    if ((ev.key === "Enter" || ev.key === " ") && ev.target.classList && ev.target.classList.contains("card-n")) { ev.preventDefault(); return abrirNegocio({ id: Number(ev.target.dataset.negocio) }); }
+    if ((ev.key === "Enter" || ev.key === " ") && ev.target.classList && ev.target.classList.contains("linha-obra")) { ev.preventDefault(); abrirDetalhe(ev.target.dataset.cno); }
     if ((ev.key === "Enter" || ev.key === " ") && ev.target.classList && ev.target.classList.contains("linha-cli")) { ev.preventDefault(); abrirCliente(ev.target.dataset.cliente); }
     if ((ev.key === "Enter" || ev.key === " ") && ev.target.classList && ev.target.classList.contains("linha-emp")) { ev.preventDefault(); abrirEmpresa(ev.target.dataset.basico); }
     if ((ev.key === "Enter" || ev.key === " ") && ev.target.classList && ev.target.classList.contains("linha-imp")) { ev.preventDefault(); alternarDetalheImp(ev.target); }
@@ -3299,6 +3654,8 @@
   $("detalhe").addEventListener("click", async (ev) => {
     const r = ev.target.closest("[data-remover]");
     if (r) { await remover(r.dataset.remover, r.dataset.vendedor); return reabrir(); }
+    const an = ev.target.closest("[data-abrir-negocio]"); if (an) return abrirNegocio({ id: Number(an.dataset.abrirNegocio) });
+    const nn = ev.target.closest("[data-novo-negocio]"); if (nn) return abrirNegocio({ cno: nn.dataset.novoNegocio });
     const ab = ev.target.closest("[data-abrir-empresa]"); if (ab) return abrirEmpresa(ab.dataset.abrirEmpresa);
     const ao = ev.target.closest("[data-abrir-obra]"); if (ao && !ev.target.closest("select, input")) return abrirDetalhe(ao.dataset.abrirObra, ao.dataset.voltarLista ? "lista" : $("detalhe").dataset.basico || null);
     if (ev.target.closest("[data-voltar-lista]") && I.ultimaLista) { const l = I.ultimaLista; return abrirListaObras(l.titulo, l.sub, l.obras, l.dataDe); }
@@ -3316,11 +3673,10 @@
     const tc = ev.target.closest("[data-transferir-cliente]"); if (tc) return transferirCliente(tc.dataset.transferirCliente);
     const xc = ev.target.closest("[data-excluir-cliente]"); if (xc) return excluirCliente(xc.dataset.excluirCliente);
   });
-  // andamento também pode ser alterado dentro do painel de detalhes
+  // próxima ação também pode ser alterada dentro do painel de detalhes
   $("detalhe").addEventListener("change", (ev) => {
     const t = ev.target;
-    if (t.dataset.statusObra) salvarAcomp(t.dataset.statusObra, { status: t.value }).then(reabrir);
-    else if (t.matches("[data-proxima]")) salvarAcomp(t.dataset.proxima, { proxima_acao: t.value || null });
+    if (t.matches("[data-proxima]")) salvarAcomp(t.dataset.proxima, { proxima_acao: t.value || null });
   });
   $("detalhe").addEventListener("close", () => {
     document.body.classList.remove("com-painel");
