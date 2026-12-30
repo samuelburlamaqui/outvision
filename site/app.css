@@ -924,7 +924,7 @@ body.arrastando-neg, body.arrastando-neg * { cursor: grabbing !important; user-s
 /* editor de etapas */
 #dlg-negocio, #dlg-etapas { width: min(560px, 100vw); }
 .etapas-lista { display: grid; gap: 6px; }
-.etapa-ed { display: grid; grid-template-columns: 26px minmax(0, 1fr) auto auto auto auto; gap: 6px; align-items: center; }
+.etapa-ed { display: grid; grid-template-columns: 26px minmax(0, 1fr) 54px auto auto auto; gap: 6px; align-items: center; }
 .etapa-ed input { min-width: 0; }
 .etapa-ed .n-et { font-weight: 700; color: var(--muted); text-align: center; font-variant-numeric: tabular-nums; }
 .etapa-ed .qt { font-size: 12.5px; white-space: nowrap; }
@@ -935,5 +935,6 @@ body.arrastando-neg, body.arrastando-neg * { cursor: grabbing !important; user-s
 @media (max-width: 640px) {
   .quadro.neg { grid-auto-columns: 84%; }
   .etapa-ed { grid-template-columns: 22px minmax(0, 1fr) auto auto auto; }
+  .etapa-ed .mover-et { grid-column: 1 / -1; }
   .etapa-ed .qt { display: none; }
 }
