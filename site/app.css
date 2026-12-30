@@ -938,3 +938,7 @@ body.arrastando-neg, body.arrastando-neg * { cursor: grabbing !important; user-s
   .etapa-ed .mover-et { grid-column: 1 / -1; }
   .etapa-ed .qt { display: none; }
 }
+
+/* painel da obra: excluir de minhas obras */
+.excluir-obra { border-top: 1px solid var(--line); padding-top: 14px; }
+.excluir-obra .linha { align-items: center; gap: 8px 12px; }
