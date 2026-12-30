@@ -419,19 +419,19 @@
   window.addEventListener("hashchange", rota);
   function renderAbas() {
     const minhas = new Set(E.enc.filter((e) => e.vendedor_id === E.eu.id).map((e) => e.cno)).size;
-    const abas = [];
-    if (ehAdmin() || !E.pescaSemBanco) abas.push(["todas", "Todas as obras", [...E.obras.values()].filter((o) => o.recorte).length]);
-    abas.push(["minhas", "Minhas obras", minhas]);
-    if (!E.negSemBanco) abas.push(["negocios", "Negócios", E.negocios.filter(negAberto).length]);
-    abas.push(["construtoras", "Construtoras", E.construtoras.size]);
-    abas.push(["clientes", "Clientes", E.clientes.size]);
-    if (ehAdmin()) abas.push(["importacao", "Importação", null]);
-    if (ehAdmin()) abas.push(["insights", "Insights", null]);
-    if (ehAdmin()) abas.push(["marcas", "Marcas", E.marcas.filter((m) => m.ativa).length]);
-    if (ehAdmin()) abas.push(["equipe", "Equipe", E.perfis.length]);
+    // o menu em áreas: dados que o sistema traz (CNO) · o trabalho comercial · Insights · configurações
+    const dados = [], comercial = [], analise = [], config = [];
+    if (ehAdmin() || !E.pescaSemBanco) dados.push(["todas", "Todas as obras", [...E.obras.values()].filter((o) => o.recorte).length]);
+    dados.push(["construtoras", "Construtoras", E.construtoras.size]);
+    comercial.push(["clientes", "Clientes", E.clientes.size]);
+    comercial.push(["minhas", "Minhas obras", minhas]);
+    if (!E.negSemBanco) comercial.push(["negocios", "Negócios", E.negocios.filter(negAberto).length]);
+    if (ehAdmin()) analise.push(["insights", "Insights", null]);
+    if (ehAdmin()) config.push(["importacao", "Importação", null], ["marcas", "Marcas", E.marcas.filter((m) => m.ativa).length], ["equipe", "Equipe", E.perfis.length]);
     const ICO_MENU = { todas: "radar", minhas: "pin", negocios: "quadro", construtoras: "predio", clientes: "cliente", importacao: "importar", insights: "grafico", marcas: "marca", equipe: "equipe" };
-    $("abas").innerHTML = abas.map(([id, rot, n]) =>
-      `<a href="#${id}" ${E.vista === id ? 'aria-current="page"' : ""}>${ico(ICO_MENU[id])}<span>${esc(rot)}</span>${n == null ? "" : `<span class="cont">${nf.format(n)}</span>`}</a>`).join("");
+    const item = ([id, rot, n]) =>
+      `<a href="#${id}" ${E.vista === id ? 'aria-current="page"' : ""}>${ico(ICO_MENU[id])}<span>${esc(rot)}</span>${n == null ? "" : `<span class="cont">${nf.format(n)}</span>`}</a>`;
+    $("abas").innerHTML = [dados, comercial, analise, config].filter((g) => g.length).map((g) => g.map(item).join("")).join(`<hr class="menu-sep">`);
     const [tit, sub] = TITULOS[E.vista] ? TITULOS[E.vista](ehAdmin()) : ["", ""];
     $("titulo-pagina").textContent = tit; $("sub-pagina").textContent = sub;
     estadoMenu();

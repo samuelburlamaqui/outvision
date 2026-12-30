@@ -172,7 +172,15 @@ textarea { min-height: 110px; resize: vertical; }
 .menu-logo { display: flex; align-items: center; gap: 10px; text-decoration: none; }
 .m-icone { width: 62px; height: auto; margin: -7px -9px -15px; }   /* disco de 44 px */
 .m-nome { height: 36px; width: auto; }
-.menu-itens { display: grid; gap: 4px; padding-bottom: 18px; border-bottom: 1px solid var(--line); }
+.menu-itens { display: grid; gap: 4px; }
+/* separador das áreas do menu: uma linha "cavada" (sombra em cima, brilho embaixo), que some nas pontas */
+.menu-sep, .menu-itens::after {
+  border: 0; height: 2px; margin: 10px 4px; justify-self: stretch;
+  background:
+    linear-gradient(90deg, transparent, rgb(28 34 56 / 0.2) 12%, rgb(28 34 56 / 0.2) 88%, transparent) top / 100% 1px no-repeat,
+    linear-gradient(90deg, transparent, rgb(255 255 255 / 1) 12%, rgb(255 255 255 / 1) 88%, transparent) bottom / 100% 1px no-repeat;
+}
+.menu-itens::after { content: ""; margin: 14px 4px 18px; }
 .menu-itens a { display: flex; align-items: center; gap: 10px; padding: 12px 14px; min-height: 48px; border-radius: 14px; font-size: 15px; font-weight: 500;
   color: #4f5570; text-decoration: none; white-space: nowrap; }
 .menu-itens a > span:not(.cont) { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
@@ -194,11 +202,12 @@ textarea { min-height: 110px; resize: vertical; }
 .app.trilho .menu-topo { justify-items: center; padding: 0; }
 .app.trilho .m-nome, .app.trilho .regiao, .app.trilho .menu-itens .cont { display: none; }
 .app.trilho .menu-itens { justify-items: center; }
+.app.trilho .menu-sep, .app.trilho .menu-itens::after { margin-inline: 10px; }
 .app.trilho .menu-itens a { width: 56px; height: 52px; min-height: 52px; padding: 0; justify-content: center; position: relative; }
 .app.trilho .menu-itens a .ico { width: 22px; height: 22px; }
 .app.trilho .menu-itens a > span:not(.cont) { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 .app.trilho .menu-itens a[aria-current="page"]::after { position: absolute; top: 9px; right: 9px; margin: 0; width: 7px; height: 7px; }
-.app.trilho .recolher { margin: -8px 0 0; padding: 0; width: 44px; height: 44px; justify-content: center; }
+.app.trilho .recolher { margin: -8px 0 0; padding: 0; width: 44px; height: 44px; justify-content: center; align-self: center; }
 .app.trilho .recolher span { display: none; }
 .app.trilho .recolher .ico { transform: scaleX(-1); }
 /* tela larga: o menu alterna entre aberto e trilho, empurrando o conteúdo */
