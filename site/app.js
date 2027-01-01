@@ -4,8 +4,8 @@
    Telas: #todas (admin), #minhas (todos), #equipe (admin). */
 (function () {
   // ------------------------------------------------------------ regras (espelho de pipeline/regras.py)
-  // Apresentação / especificação é igual para todas as empresas; as marcas vêm do cadastro de cada empresa (tabela marcas)
-  const APRESENTACAO = { nome: "Apresentação / especificação", curto: "Apresentação", desc: "apresentar a representação e entrar na especificação", ini: 0, fim: 30, cor: "var(--apresentacao)", fixa: true };
+  // as marcas vêm do cadastro de cada empresa (tabela marcas). A janela de compra (fase_ini/fase_fim) continua no banco,
+  // mas o sistema não a usa mais: o timing estimado não refletia a realidade.
   // usadas só se o cadastro de marcas ainda não existir no banco (logo depois de publicar)
   const MARCAS_PADRAO = [
     { id: null, nome: "Vibra", descricao: "fios e cabos elétricos", cor: "#c2621c", fase_ini: 30, fase_fim: 65, comissao_pct: null, ativa: true },
@@ -13,14 +13,9 @@
     { id: null, nome: "Lorenzetti", descricao: "louças, metais e chuveiros", cor: "#0e9384", fase_ini: 60, fase_fim: 95, comissao_pct: null, ativa: true },
     { id: null, nome: "Assa Abloy", descricao: "fechaduras, ferragens e portas", cor: "#2d5c9c", fase_ini: 70, fase_fim: 100, comissao_pct: null, ativa: true },
   ];
-  let JANELAS = [APRESENTACAO], PRODUTOS = [];
-  const ordemMarca = (a, b) => (a.fase_ini - b.fase_ini) || (a.fase_fim - b.fase_fim) || a.nome.localeCompare(b.nome, "pt-BR");
+  const ordemMarca = (a, b) => a.nome.localeCompare(b.nome, "pt-BR");
   function definirMarcas(lista) {
-    E.marcas = (lista || []).map((m) => ({ ...m, fase_ini: Number(m.fase_ini), fase_fim: Number(m.fase_fim),
-      comissao_pct: m.comissao_pct == null ? null : Number(m.comissao_pct) })).sort(ordemMarca);
-    PRODUTOS = E.marcas.filter((m) => m.ativa).map((m) => ({ id: m.id, nome: m.nome, curto: m.nome, desc: m.descricao || "",
-      ini: m.fase_ini, fim: m.fase_fim, cor: m.cor, marca: true }));
-    JANELAS = [APRESENTACAO, ...PRODUTOS];
+    E.marcas = (lista || []).map((m) => ({ ...m, comissao_pct: m.comissao_pct == null ? null : Number(m.comissao_pct) })).sort(ordemMarca);
   }
   const FASES = [[15, "Início / fundação"], [45, "Estrutura"], [70, "Alvenaria e instalações"], [95, "Acabamento"],
     [115, "Finalização"], [Infinity, "Provavelmente concluída"]];
@@ -121,7 +116,7 @@
   const E = {
     sb: null, eu: null, perfis: [], marcas: [], marcasSemBanco: false, clientes: new Map(), cliPorBasico: new Map(), cliPorCnpj: new Map(), clientesSemBanco: false, cliObra: new Map(), donoBasico: new Map(), pescaSemBanco: false, ruaRaw: new Map(), ruaSemBanco: false, obras: new Map(), enc: [], acomp: new Map(), notas: new Map(), etapas: [], negocios: [], negSemBanco: true,
     vista: "", filtros: {}, lista: [], mostradas: 0, baseNova: null, modo: lerModo(),
-    links: new Map(), empresas: new Map(), salvas: new Set(), construtoras: new Map(), temEmpresas: false,
+    links: new Map(), empresas: new Map(), construtoras: new Map(), temEmpresas: false,
   };
   // diretor = admin da conta (também representante); cada conta só recebe do banco os próprios dados
   const MARCA_COLS = "id,nome,descricao,cor,fase_ini,fase_fim,comissao_pct,ativa";
@@ -170,7 +165,6 @@
     o.prazo = Number(o.prazo_meses) || 12;
     o.pct = o.meses == null ? null : (100 * o.meses) / o.prazo;
     o.fase = o.pct == null ? "Sem data de início" : FASES.find((f) => o.pct < f[0])[1];
-    o.janelas = o.pct == null ? [] : JANELAS.filter((j) => o.pct >= j.ini && o.pct < j.fim);
     o.passou = o.pct != null && o.pct >= 115;
     o.area = o.area_principal == null ? null : Number(o.area_principal);
     o.susp = o.area != null && o.area > AREA_SUSPEITA;
@@ -226,7 +220,7 @@
     } catch (e) { E.atualizacao = null; }
   }
 
-  // empresas ligadas às obras carregadas, e as construtoras salvas pelo usuário
+  // empresas ligadas às obras carregadas
   async function carregarEmpresas() {
     const sb = E.sb, emBlocos = (lista, n) => Array.from({ length: Math.ceil(lista.length / n) }, (_, i) => lista.slice(i * n, i * n + n));
     try {
@@ -242,15 +236,11 @@
       const partes = await Promise.all(emBlocos(fora, 150).map((b) => sb.from("obra_empresas").select(CL).in("cno", b)));
       partes.forEach(({ data, error }) => { if (error) throw error; links.push(...data); });
       const basicos = [...new Set(links.map((l) => l.cnpj_basico))];
-      const [emps, salvas] = await Promise.all([
-        Promise.all(emBlocos(basicos, 150).map((b) => sb.from("empresas_resumo").select("cnpj_basico,nome,cnpjs,obras_total,obras_ativas,primeira_obra,ultima_obra").in("cnpj_basico", b))),
-        paginar(() => sb.from("empresas_salvas").select("cnpj_basico").eq("usuario_id", E.eu.id).order("cnpj_basico")),
-      ]);
+      const emps = await Promise.all(emBlocos(basicos, 150).map((b) => sb.from("empresas_resumo").select("cnpj_basico,nome,cnpjs,obras_total,obras_ativas,primeira_obra,ultima_obra").in("cnpj_basico", b)));
       E.empresas = new Map();
       emps.forEach(({ data, error }) => { if (error) throw error; data.forEach((e) => E.empresas.set(e.cnpj_basico, e)); });
       E.links = new Map();
       links.forEach((l) => { if (!E.links.has(l.cno)) E.links.set(l.cno, []); E.links.get(l.cno).push(l); });
-      E.salvas = new Set(salvas.map((x) => x.cnpj_basico));
       E.temEmpresas = true;
       montarConstrutoras();
     } catch (e) {
@@ -297,7 +287,7 @@
       const [{ data: areas, error: eArea }, est, mar] = await Promise.all([
         E.sb.from("conta_areas").select("uf,cod_municipio").eq("conta_id", perfil.conta_id),
         E.sb.rpc("meus_estados"),
-        E.sb.from("marcas").select(MARCA_COLS).order("fase_ini")]);
+        E.sb.from("marcas").select(MARCA_COLS).order("nome")]);
       if (eArea) throw eArea;
       // cadastro de marcas ainda não instalado no banco: usa as 4 de antes, sem poder editar
       E.marcasSemBanco = !!mar.error;
@@ -442,11 +432,11 @@
     todas: (adm) => ["Obras no radar", adm ? "Obras prontas para prospectar." : "Obras prontas para prospectar. Pesque uma obra livre para atendê-la."],
     minhas: () => ["Minhas obras", "Obras que você está atendendo, com os negócios e a próxima ação."],
     negocios: (adm) => ["Negócios", adm ? "Os negócios da equipe, um por obra e marca, em cada etapa." : "Os seus negócios, um por obra e marca, em cada etapa."],
-    construtoras: () => ["Construtoras", "Empresas responsáveis pelas obras, com as que estão na janela agora."],
+    construtoras: () => ["Construtoras", "Empresas responsáveis pelas obras do radar."],
     clientes: (adm) => ["Clientes", adm ? "Os clientes da empresa, com contatos e responsável." : "Os seus clientes, com contatos."],
     importacao: () => ["Importação de construtoras", "Em teste: cruze uma planilha de construtoras com as obras ativas de cada CNPJ."],
-    insights: () => ["Insights", "Demanda prevista por marca, mercado e mapa das obras."],
-    marcas: () => ["Marcas", "As marcas que a empresa representa, com a janela de compra na obra e a comissão."],
+    insights: () => ["Insights", "Mercado e mapa das obras."],
+    marcas: () => ["Marcas", "As marcas que a empresa representa, com a comissão."],
     equipe: () => ["Equipe", "Negócios de cada pessoa e acesso ao sistema."],
   };
   // Menu: na tela larga alterna entre aberto e trilho (só ícones), e a escolha fica guardada;
@@ -503,7 +493,7 @@
 
   // ------------------------------------------------------------ listas de obras
   function filtrosPadrao(v) {
-    return { busca: "", uf: "", mun: "", dest: "", janela: "", enc: "", status: "", salvas: false, area: "", especial: "", ordem: v === "minhas" ? "proxima" : "entrada" };
+    return { busca: "", uf: "", mun: "", dest: "", enc: "", area: "", especial: "", ordem: v === "minhas" ? "proxima" : "entrada" };
   }
   function baseDaVista() {
     const todas = [...E.obras.values()];
@@ -542,8 +532,8 @@
     const filtroOrigem = temRua ? `<div class="campo"><label for="f-origem">Origem</label><select id="f-origem">
         <option value="">Todas</option><option value="cno" ${f.origem === "cno" ? "selected" : ""}>Do CNO</option><option value="rua" ${f.origem === "rua" ? "selected" : ""}>Obras de rua</option></select></div>` : "";
     const ordens = E.vista === "todas"
-      ? [["prioridade", "Momento de contato"], ["cidade", "Cidade (A–Z)"], ["area", "Maior área"], ["inicio", "Início mais recente"], ["registro", "Cadastro mais recente"], ["entrada", "Entrou na base mais recente"]]
-      : [["proxima", "Próxima ação"], ["prioridade", "Momento de contato"], ["cidade", "Cidade (A–Z)"], ["area", "Maior área"], ["atualizado", "Movimentada mais recente"]];
+      ? [["entrada", "Entrou na base mais recente"], ["registro", "Cadastro mais recente"], ["inicio", "Início mais recente"], ["area", "Maior área"], ["cidade", "Cidade (A–Z)"]]
+      : [["proxima", "Próxima ação"], ["atualizado", "Movimentada mais recente"], ["area", "Maior área"], ["cidade", "Cidade (A–Z)"]];
     c.innerHTML = `
       <section class="painel" aria-label="Filtros">
         <div class="linha">
@@ -555,15 +545,12 @@
           ${filtroEnc}${filtroOrigem}
           <div class="campo"><label for="f-ordem">Ordenar por</label><select id="f-ordem">${ordens.map(([k, r]) => `<option value="${k}" ${f.ordem === k ? "selected" : ""}>${r}</option>`).join("")}</select></div>
         </div>
-        <div class="linha" style="justify-content:space-between">
-          <div class="chips" id="chips" role="group" aria-label="${E.vista === "minhas" ? "Negócios" : "Momento da obra"}"></div>
-          ${E.temEmpresas ? `<label class="toggle"><input type="checkbox" id="f-salvas" ${f.salvas ? "checked" : ""}> Só de minhas construtoras ★</label>` : ""}
-        </div>
+        <div class="chips" id="chips" role="group" aria-label="Filtro ativo" hidden></div>
       </section>
       <div class="resumo">
         <span><strong id="qtd">0</strong> <span id="qtd-rot">obras</span> <small class="hoje-rot">${rotAtualizacao()}</small></span>
         <div class="resumo-acoes">
-        ${E.ruaSemBanco || E.pescaSemBanco ? "" : `<button class="btn" type="button" data-nova-rua>+ Obra de rua</button>`}
+        ${E.vista !== "minhas" || E.ruaSemBanco || E.pescaSemBanco ? "" : `<button class="btn" type="button" data-nova-rua>+ Cadastrar nova obra</button>`}
         <div class="modos" role="group" aria-label="Forma de ver as obras">
           <button type="button" data-modo="lista" aria-pressed="${E.modo === "lista"}">${ico("lista")}Lista</button>
           <button type="button" data-modo="fichas" aria-pressed="${E.modo === "fichas"}">${ico("fichas")}Fichas</button>
@@ -578,40 +565,19 @@
     const enc = f.enc;
     const q = sem(f.busca.trim());
     return baseDaVista().filter((o) => (!q || o.busca.includes(q)) && (!f.uf || o.uf === f.uf) && (!f.mun || o.municipio === f.mun) &&
-      (!f.dest || (o.destinacao || "Não informado") === f.dest) && (!f.salvas || deEmpresaSalva(o.cno)) &&
+      (!f.dest || (o.destinacao || "Não informado") === f.dest) &&
       (!f.area || (o.area || 0) >= Number(f.area)) && (!f.especial || (ESPECIAIS[f.especial] || {}).teste(o)) &&
       (!f.origem || (f.origem === "rua" ? !!o.rua : !o.rua)) &&
       (!enc || (enc === "sem" ? !encDe(o.cno).length : enc === "com" ? encDe(o.cno).length > 0 : encDe(o.cno).some((e) => e.vendedor_id === enc))));
   }
-  // desenha os botões de filtro com as contagens atuais; devolve o teste do botão escolhido
-  function renderChips(base) {
-    const f = E.filtros[E.vista];
-    let chips, passa;
-    if (E.vista === "minhas") {
-      if (E.negSemBanco) { $("chips").innerHTML = ""; return () => true; }
-      const tipo = (o) => { const ns = negDaObra(o.cno); return !ns.length ? "sem" : ns.some(negAberto) ? "aberto" : ns.some((n) => (etapaDe(n.etapa_id) || {}).tipo === "ganho") ? "ganho" : "fechado"; };
-      chips = [["", "Todas"], ["sem", "Sem negócio"], ["aberto", "Com negócio em aberto"], ["ganho", "Com negócio ganho"]]
-        .map(([k, r]) => [k, r, k ? "" : "todas", k ? base.filter((o) => tipo(o) === k).length : base.length]);
-      passa = (o) => !f.status || tipo(o) === f.status;
-      $("chips").innerHTML = chips.map(([v, rot, cls, n]) => `<button type="button" class="chip ${cls}" data-filtro-status="${v}" aria-pressed="${f.status === v}"><span class="dot"></span>${esc(rot)} <b>${nf.format(n)}</b></button>`).join("");
-    } else if (E.vista === "todas") {
-      // botões por marca (Apresentação, Vibra, Mohawk…) tirados por enquanto; o código abaixo fica para quando voltarem
-      $("chips").innerHTML = ""; return () => true;
-    } else {
-      chips = [["", "Todas", "todas", base.length], ...JANELAS.map((j) => [j.nome, j.curto, "", base.filter((o) => o.janelas.includes(j)).length, j.cor]),
-        ["passou", "Passou do prazo", "prazo", base.filter((o) => o.passou).length]];
-      passa = (o) => !f.janela || (f.janela === "passou" ? o.passou : o.janelas.some((j) => j.nome === f.janela));
-      $("chips").innerHTML = chips.map(([v, rot, cls, n, cor]) => `<button type="button" class="chip ${cls}" data-filtro-janela="${esc(v)}" aria-pressed="${f.janela === v}" ${cor ? `style="--c:${cor}"` : ""}><span class="dot"></span>${esc(rot)} <b>${nf.format(n)}</b></button>`).join("");
-    }
-    return passa;
-  }
   function aplicar() {
     const f = E.filtros[E.vista];
     const base = baseFiltrada();
-    const passa = renderChips(base);
-    if (f.especial && ESPECIAIS[f.especial]) $("chips").insertAdjacentHTML("afterbegin",
-      `<button type="button" class="chip especial" data-tirar-especial aria-label="Tirar o filtro ${esc(ESPECIAIS[f.especial].rotulo)}">${esc(ESPECIAIS[f.especial].rotulo)} ×</button>`);
-    E.lista = base.filter(passa).sort(ORDENS[f.ordem] || ORDENS.prioridade);
+    // filtro especial (vindo de outra tela): aparece como um botão para tirar
+    $("chips").innerHTML = f.especial && ESPECIAIS[f.especial]
+      ? `<button type="button" class="chip especial" data-tirar-especial aria-label="Tirar o filtro ${esc(ESPECIAIS[f.especial].rotulo)}">${esc(ESPECIAIS[f.especial].rotulo)} ×</button>` : "";
+    $("chips").hidden = !$("chips").innerHTML;
+    E.lista = base.sort(ORDENS[f.ordem] || ORDENS.entrada);
     $("qtd").textContent = nf.format(E.lista.length);
     $("qtd-rot").textContent = E.lista.length === 1 ? "obra" : "obras";
     E.mostradas = 0;
@@ -621,9 +587,9 @@
     desenharMais();
   }
   const areaOk = (o) => (o.susp ? 0 : o.area || 0);
+  // desempate: obra com CNPJ primeiro, depois a maior área
   function prioridade(a, b) {
-    const pa = a.janelas.filter((j) => j.marca).length, pb = b.janelas.filter((j) => j.marca).length;
-    return (a.passou - b.passou) || (pb - pa) || (!a.janelas.length - !b.janelas.length) || (!a.cnpj - !b.cnpj) || (areaOk(b) - areaOk(a));
+    return (!a.cnpj - !b.cnpj) || (areaOk(b) - areaOk(a));
   }
   const ORDENS = {
     prioridade,
@@ -907,7 +873,6 @@
     "0109": "Consórcio", "0110": "Construção coletiva", "0111": "Líder de consórcio" };
   const papelDe = (l) => (l.papel === "vinculo" && l.qualificacao === "0053" ? "Construtora contratada" : PAPEL[l.qualificacao] || "Outro papel");
   const fmtRaiz = (b) => `${b.slice(0, 2)}.${b.slice(2, 5)}.${b.slice(5, 8)}`;
-  const deEmpresaSalva = (cno) => (E.links.get(cno) || []).some((l) => E.salvas.has(l.cnpj_basico));
 
   function montarConstrutoras() {
     const m = new Map();
@@ -930,26 +895,27 @@
   }
   function resumirConstrutora(c) {
     const obras = [...c.obras.values()];
-    const cidades = new Map(), equipe = new Set(), janelas = new Map();
+    const cidades = new Map(), equipe = new Set(), ufDoMun = new Map();
     let area = 0;
     obras.forEach((o) => {
       cidades.set(o.municipio, (cidades.get(o.municipio) || 0) + 1);
+      ufDoMun.set(o.municipio, o.uf);
       area += o.susp ? 0 : o.area || 0;
       encDe(o.cno).forEach((e) => equipe.add(nomeDe(e.vendedor_id)));
-      o.janelas.filter((j) => j.marca).forEach((j) => janelas.set(j.nome, (janelas.get(j.nome) || 0) + 1));
     });
     Object.assign(c, {
       lista: obras, n: obras.length, area, equipe: [...equipe],
-      naJanela: obras.filter((o) => o.janelas.some((j) => j.marca)).length,
       andamento: obras.filter((o) => !o.passou).length,
-      janelas, cidades: [...cidades.entries()].sort((a, b) => b[1] - a[1]).map(([k]) => k),
+      ufs: new Set(obras.map((o) => o.uf)), ufDoMun,
+      cidades: [...cidades.entries()].sort((a, b) => b[1] - a[1]).map(([k]) => k),
       tipos: new Set(obras.map((o) => o.destinacao || "Não informado")),
       busca: sem([c.nome, c.emp.nome, c.basico, fmtRaiz(c.basico), ...(c.emp.cnpjs || [])].join(" ")),
     });
   }
+  // cidade com a sigla do estado, quando a tela mostra mais de um estado
+  const cidadeEmp = (c, m) => titulo(m) + (E.ufs.length > 1 && !(E.filtros.construtoras || {}).uf && c.ufDoMun.get(m) ? " · " + c.ufDoMun.get(m) : "");
   const ORDENS_EMP = {
-    janela: (a, b) => b.naJanela - a.naJanela || b.n - a.n || b.area - a.area,
-    obras: (a, b) => b.n - a.n || b.naJanela - a.naJanela,
+    obras: (a, b) => b.n - a.n || b.area - a.area,
     area: (a, b) => b.area - a.area,
     historico: (a, b) => (b.emp.obras_total || 0) - (a.emp.obras_total || 0) || b.n - a.n,
     nome: (a, b) => a.nome.localeCompare(b.nome, "pt-BR"),
@@ -960,23 +926,33 @@
       c.innerHTML = `<p class="vazio">As construtoras ainda estão sendo preparadas no banco. Volte em alguns minutos e recarregue a página.</p>`;
       return;
     }
-    const f = (E.filtros.construtoras = E.filtros.construtoras || { busca: "", mun: "", dest: "", papel: "", salvas: false, ordem: "janela" });
+    const f = (E.filtros.construtoras = E.filtros.construtoras || { busca: "", uf: "", mun: "", dest: "", papel: "", ordem: "obras" });
+    if (!ORDENS_EMP[f.ordem]) f.ordem = "obras";
     for (const x of E.construtoras.values()) resumirConstrutora(x); // reflete encaminhamentos recentes
-    const todas = [...E.construtoras.values()];
-    const conta = (fn) => { const m = {}; todas.forEach((x) => fn(x).forEach((k) => (m[k] = (m[k] || 0) + 1))); return m; };
+    const multi = E.ufs.length > 1;
+    if (f.uf && !E.ufs.includes(f.uf)) f.uf = "";
+    const todas = [...E.construtoras.values()], doEstado = todas.filter((x) => !f.uf || x.ufs.has(f.uf));
+    const conta = (lista, fn) => { const m = {}; lista.forEach((x) => fn(x).forEach((k) => (m[k] = (m[k] || 0) + 1))); return m; };
     const opt = (obj, sel, fmt) => Object.entries(obj).sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
       .map(([k, n]) => `<option value="${esc(k)}" ${k === sel ? "selected" : ""}>${esc(fmt ? fmt(k) : k)} (${n})</option>`).join("");
-    const ordens = [["janela", "Mais obras na janela agora"], ["obras", "Mais obras"], ["area", "Maior área somada"], ["historico", "Mais obras no histórico"], ["nome", "Nome (A–Z)"]];
+    // municípios do estado escolhido (com a sigla quando são todos os estados)
+    const ufDoMun = new Map(); doEstado.forEach((x) => x.ufDoMun.forEach((u, m) => ufDoMun.set(m, u)));
+    const nomeMun = (m) => titulo(m) + (multi && !f.uf && ufDoMun.get(m) ? " · " + ufDoMun.get(m) : "");
+    const cidadesDoEstado = (x) => x.cidades.filter((m) => !f.uf || x.ufDoMun.get(m) === f.uf);
+    const porUF = conta(todas, (x) => [...x.ufs]);
+    const filtroUF = multi ? `<div class="campo"><label for="f-uf">Estado</label><select id="f-uf"><option value="">Todos os estados</option>
+      ${E.ufs.map((u) => `<option value="${u}" ${f.uf === u ? "selected" : ""}>${esc(nomeEstado(u))} (${nf.format(porUF[u] || 0)})</option>`).join("")}</select></div>` : "";
+    const ordens = [["obras", "Mais obras"], ["area", "Maior área somada"], ["historico", "Mais obras no histórico"], ["nome", "Nome (A–Z)"]];
     c.innerHTML = `
       <section class="painel" aria-label="Filtros">
         <div class="linha">
           <div class="campo largo"><label for="f-busca">Buscar</label><input id="f-busca" type="search" value="${esc(f.busca)}" placeholder="Nome da empresa ou CNPJ…" autocomplete="off"></div>
-          <div class="campo"><label for="f-mun">Com obra em</label><select id="f-mun"><option value="">Todos os municípios</option>${opt(conta((x) => x.cidades), f.mun, titulo)}</select></div>
-          <div class="campo"><label for="f-dest">Com obra do tipo</label><select id="f-dest"><option value="">Todos os tipos</option>${opt(conta((x) => [...x.tipos]), f.dest)}</select></div>
-          <div class="campo"><label for="f-papel">Papel</label><select id="f-papel"><option value="">Todos</option>${opt(conta((x) => [...x.papeis]), f.papel)}</select></div>
+          ${filtroUF}
+          <div class="campo"><label for="f-mun">Com obra em</label><select id="f-mun"><option value="">Todos os municípios</option>${opt(conta(doEstado, cidadesDoEstado), f.mun, nomeMun)}</select></div>
+          <div class="campo"><label for="f-dest">Com obra do tipo</label><select id="f-dest"><option value="">Todos os tipos</option>${opt(conta(doEstado, (x) => [...x.tipos]), f.dest)}</select></div>
+          <div class="campo"><label for="f-papel">Papel</label><select id="f-papel"><option value="">Todos</option>${opt(conta(doEstado, (x) => [...x.papeis]), f.papel)}</select></div>
           <div class="campo"><label for="f-ordem">Ordenar por</label><select id="f-ordem">${ordens.map(([k, r]) => `<option value="${k}" ${f.ordem === k ? "selected" : ""}>${r}</option>`).join("")}</select></div>
         </div>
-        <div class="chips" id="chips" role="group" aria-label="Quais construtoras"></div>
       </section>
       <div class="resumo"><span><strong id="qtd">0</strong> <span id="qtd-rot">construtoras</span> <small class="hoje-rot">${rotAtualizacao()}</small></span></div>
       <div class="lista" id="grade"></div>
@@ -985,19 +961,13 @@
   }
   function aplicarConstrutoras() {
     const f = E.filtros.construtoras, q = sem(f.busca.trim());
-    const base = [...E.construtoras.values()].filter((x) => (!q || x.busca.includes(q)) && (!f.mun || x.cidades.includes(f.mun)) &&
-      (!f.dest || x.tipos.has(f.dest)) && (!f.papel || x.papeis.has(f.papel)) && (!f.soJanela || x.naJanela > 0));
-    const nSalvas = base.filter((x) => E.salvas.has(x.basico)).length;
-    $("chips").innerHTML = `
-      <button type="button" class="chip todas" data-filtro-salvas="0" aria-pressed="${!f.salvas}"><span class="dot"></span>Todas <b>${nf.format(base.length)}</b></button>
-      <button type="button" class="chip estrela-chip" data-filtro-salvas="1" aria-pressed="${f.salvas}"><span aria-hidden="true">★</span> Minhas construtoras <b>${nf.format(nSalvas)}</b></button>${f.soJanela ? `<button type="button" class="chip especial" data-tirar-sojanela>Com obra na janela agora ×</button>` : ""}`;
-    E.lista = base.filter((x) => !f.salvas || E.salvas.has(x.basico)).sort(ORDENS_EMP[f.ordem] || ORDENS_EMP.janela);
+    const base = [...E.construtoras.values()].filter((x) => (!q || x.busca.includes(q)) && (!f.uf || x.ufs.has(f.uf)) && (!f.mun || x.cidades.includes(f.mun)) &&
+      (!f.dest || x.tipos.has(f.dest)) && (!f.papel || x.papeis.has(f.papel)));
+    E.lista = base.sort(ORDENS_EMP[f.ordem] || ORDENS_EMP.obras);
     $("qtd").textContent = nf.format(E.lista.length);
     $("qtd-rot").textContent = E.lista.length === 1 ? "construtora" : "construtoras";
     E.mostradas = 0;
-    $("grade").innerHTML = E.lista.length ? cabecalhoEmpresas() : `<p class="vazio">${f.salvas && !nSalvas
-      ? "Você ainda não salvou nenhuma construtora. Toque na ☆ ao lado do nome para salvar."
-      : "Nenhuma construtora com esses filtros."}</p>`;
+    $("grade").innerHTML = E.lista.length ? cabecalhoEmpresas() : `<p class="vazio">Nenhuma construtora com esses filtros.</p>`;
     desenharMaisEmpresas();
   }
   function desenharMaisEmpresas() {
@@ -1011,15 +981,7 @@
   function cabecalhoEmpresas() {
     const f = E.filtros.construtoras;
     const col = (rot, ordem) => ordem ? `<button type="button" data-ordenar="${ordem}">${rot}${f.ordem === ordem ? " ▾" : ""}</button>` : `<span>${rot}</span>`;
-    return `<div class="cab-lista cab-emp" aria-hidden="true"><span></span>${col("Construtora", "nome")}${col("Obras", "obras")}${col("Na janela agora", "janela")}${col("Área", "area")}<span>Cidades</span>${col("Histórico", "historico")}<span>Equipe</span></div>`;
-  }
-  function estrela(basico) {
-    const on = E.salvas.has(basico);
-    return `<button type="button" class="estrela" data-estrela="${esc(basico)}" aria-pressed="${on}" aria-label="${on ? "Tirar de" : "Salvar em"} minhas construtoras">${on ? "★" : "☆"}</button>`;
-  }
-  function janelasResumo(c) {
-    if (!c.naJanela) return `<span class="fraco">nenhuma agora</span>`;
-    return `<b class="num">${c.naJanela}</b> ` + JANELAS.filter((j) => c.janelas.get(j.nome)).map((j) => `<span class="mini" style="--c:${j.cor}">${esc(j.curto)} ${c.janelas.get(j.nome)}</span>`).join("");
+    return `<div class="cab-lista cab-emp" aria-hidden="true">${col("Construtora", "nome")}${col("Obras", "obras")}${col("Área", "area")}<span>Cidades</span>${col("Histórico", "historico")}<span>Equipe</span></div>`;
   }
   function historico(c) {
     const e = c.emp;
@@ -1028,14 +990,12 @@
   }
   function linhaEmpresa(c) {
     const filiais = (c.emp.cnpjs || []).length;
-    const cid = c.cidades.slice(0, 2).map(titulo).join(", ") + (c.cidades.length > 2 ? ` +${c.cidades.length - 2}` : "");
+    const cid = c.cidades.slice(0, 2).map((m) => cidadeEmp(c, m)).join(", ") + (c.cidades.length > 2 ? ` +${c.cidades.length - 2}` : "");
     return `<div class="linha-emp" data-basico="${esc(c.basico)}" tabindex="0" role="button" aria-label="Abrir ${esc(c.nome)}">
-      <div class="c-est">${estrela(c.basico)}</div>
       <div class="c-nome"><span class="t">${esc(c.nome)}</span>
         <span class="s mono">${fmtRaiz(c.basico)}${filiais > 1 ? ` · ${filiais} CNPJs (matriz e filiais)` : ""}</span>
         <span class="papeis">${[...c.papeis].map((p) => `<span class="papel">${esc(p)}</span>`).join("")}</span></div>
       <div class="c-n"><b>${c.n}</b><small>${c.andamento} em andamento</small></div>
-      <div class="c-jan">${janelasResumo(c)}</div>
       <div class="c-area"><b>${nf.format(Math.round(c.area))}</b><small>m²</small></div>
       <div class="c-cid">${esc(cid)}</div>
       <div class="c-hist">${historico(c)}</div>
@@ -1047,30 +1007,13 @@
     const c = E.construtoras.get(basico);
     if (el && c) { resumirConstrutora(c); el.outerHTML = linhaEmpresa(c); }
   }
-  async function alternarSalva(basico) {
-    const salvar = !E.salvas.has(basico);
-    const q = salvar ? E.sb.from("empresas_salvas").insert({ usuario_id: E.eu.id, cnpj_basico: basico })
-      : E.sb.from("empresas_salvas").delete().eq("usuario_id", E.eu.id).eq("cnpj_basico", basico);
-    const { error } = await q;
-    if (error) return falha(error, "Não foi possível salvar");
-    salvar ? E.salvas.add(basico) : E.salvas.delete(basico);
-    const nome = (E.construtoras.get(basico) || {}).nome || "Construtora";
-    toast(salvar ? `${nome} salva em Minhas construtoras` : `${nome} tirada de Minhas construtoras`);
-    document.querySelectorAll(`[data-estrela="${CSS.escape(basico)}"]`).forEach((b) => { b.outerHTML = estrela(basico); });
-    if (E.vista === "construtoras" && $("chips")) {
-      if (E.filtros.construtoras.salvas) aplicarConstrutoras();
-      else { const n = [...E.construtoras.keys()].filter((k) => E.salvas.has(k)).length; const b = document.querySelector('[data-filtro-salvas="1"] b'); if (b) b.textContent = nf.format(n); }
-    }
-    const d = $("detalhe");
-    if (d.open && d.dataset.basico === basico) abrirEmpresa(basico);
-  }
   function empresasDaObra(cno) {
     const porRaiz = new Map();
     (E.links.get(cno) || []).forEach((l) => { if (!porRaiz.has(l.cnpj_basico)) porRaiz.set(l.cnpj_basico, new Set()); porRaiz.get(l.cnpj_basico).add(papelDe(l)); });
     return [...porRaiz.entries()].map(([b, papeis]) => {
       const c = E.construtoras.get(b);
       const nome = c ? c.nome : titulo((E.empresas.get(b) || {}).nome || "CNPJ " + fmtRaiz(b));
-      return `<div class="emp-item">${estrela(b)}<div><b>${esc(nome)}</b><span class="fraco">${esc([...papeis].join(" · "))}${c && c.n > 1 ? ` · ${c.n} obras no radar` : ""}</span></div>
+      return `<div class="emp-item"><div><b>${esc(nome)}</b><span class="fraco">${esc([...papeis].join(" · "))}${c && c.n > 1 ? ` · ${c.n} obras no radar` : ""}</span></div>
         ${c ? `<button class="btn" type="button" data-abrir-empresa="${esc(b)}">Ver construtora</button>` : ""}</div>`;
     }).join("");
   }
@@ -1080,7 +1023,6 @@
       <span class="topo-mini"><span class="mun">${esc(o.tMun || titulo(o.municipio))}</span><span class="tipo-mini">${ico(ICONE[o.destinacao] || "predio")}${esc(TIPO_CURTO[o.destinacao] || o.destinacao || "—")}</span><b>${o.area ? nf.format(Math.round(o.area)) + " m²" : "–"}</b></span>
       <span class="t">${esc(o.tNome)}</span>
       <span class="rodape-mini"><span>${esc(o.fase)}${o.pct == null ? "" : " · " + nf.format(Math.round(o.pct)) + "%"}</span>
-        ${o.janelas.filter((j) => j.marca).map((j) => `<span class="mini" style="--c:${j.cor}">${esc(j.curto)}</span>`).join("")}
         ${vend ? `<span class="fraco">· ${esc(vend)}</span>` : ""}</span>
     </button>`;
   }
@@ -1088,7 +1030,7 @@
     const c = E.construtoras.get(basico);
     if (!c) return;
     resumirConstrutora(c);
-    const e = c.emp, salva = E.salvas.has(basico);
+    const e = c.emp;
     const obras = [...c.lista].sort(prioridade);
     const dlg = $("detalhe");
     dlg.innerHTML = `
@@ -1096,16 +1038,13 @@
       <div class="cidade"><div class="lugar"><span class="mun" style="font-size:18px">${esc(c.nome)}</span><span class="bairro mono">CNPJ ${fmtRaiz(basico)}${(e.cnpjs || []).length > 1 ? ` · ${(e.cnpjs || []).length} CNPJs` : ""}</span></div>
         <div class="area"><b>${c.n}</b><small>obra${c.n === 1 ? "" : "s"}</small></div></div>
       <div class="conteudo">
-        <button class="btn ${salva ? "" : "primario"}" type="button" data-estrela="${esc(basico)}">${salva ? "★ Salva em Minhas construtoras · tirar" : "☆ Salvar em Minhas construtoras"}</button>
         <div class="papeis">${[...c.papeis].map((p) => `<span class="papel">${esc(p)}</span>`).join("")}</div>
         <div class="numeros">
-          <div><b>${c.naJanela}</b><span>na janela de produto agora</span></div>
           <div><b>${c.andamento}</b><span>em andamento (pelo prazo)</span></div>
           <div><b>${nf.format(Math.round(c.area))}</b><span>m² somados</span></div>
           <div><b>${e.obras_total ? nf.format(e.obras_total) : "–"}</b><span>obras ${noEstado(true)} desde ${e.primeira_obra ? e.primeira_obra.slice(0, 4) : "?"}</span></div>
         </div>
-        ${c.naJanela ? `<div class="agora"><span class="rot">Janelas abertas:</span>${janelasResumo(c)}</div>` : ""}
-        <section><h4>Cidades</h4><p style="margin:0">${esc(c.cidades.map(titulo).join(", "))}</p></section>
+        <section><h4>Cidades</h4><p style="margin:0">${esc(c.cidades.map((m) => cidadeEmp(c, m)).join(", "))}</p></section>
         <section><h4>Equipe atendendo</h4><p style="margin:0">${c.equipe.length ? esc(c.equipe.join(", ")) : "Nenhuma obra desta construtora encaminhada ainda."}</p></section>
         <section><h4>Obras no radar (${c.n})</h4><div class="obras-mini">${obras.map(linhaMini).join("")}</div></section>
         ${botaoClienteDaConstrutora(basico, c.nome)}
@@ -1138,14 +1077,10 @@
   const MERC_DESDE = "2020-01-01";
   const compacto = (v) => (v >= 1e6 ? nf.format(Math.round(v / 1e5) / 10) + " mi" : v >= 1e4 ? nf.format(Math.round(v / 1e3)) + " mil" : nf.format(Math.round(v)));
 
-  const I = { aba: "demanda", d: { mun: "", dest: "", area: "", metrica: "obras" },
+  const I = { aba: "mercado",
     m: { gran: "trimestre", metrica: "obras", cidade: "", grupo: "", infra: false, ordemCid: "volume", todasCid: false },
-    cacheTipo: new Map(), cacheCid: new Map(), celulas: new Map(), carregando: false };
+    cacheTipo: new Map(), cacheCid: new Map(), carregando: false };
 
-  function entrada(o, j) {
-    if (!o.data_inicio) return null;
-    return new Date(new Date(o.data_inicio + "T00:00:00").getTime() + o.prazo * 30.44 * DIA * j.ini / 100);
-  }
   // Insights: quem vê mais de um estado escolhe um (começa pelo que tem mais obras no radar)
   function ufIns() {
     if (!E.ufs || E.ufs.length < 2) return null;
@@ -1160,90 +1095,12 @@
   function renderInsights() {
     $("conteudo").innerHTML = `
       <div class="resumo">${ufIns() ? `<div class="campo campo-uf"><label for="ins-uf">Estado</label><select id="ins-uf">${E.ufs.map((u) => `<option value="${u}" ${u === ufIns() ? "selected" : ""}>${esc(nomeEstado(u))}</option>`).join("")}</select></div>` : ""}<div class="modos" role="group" aria-label="Seção dos insights">
-        <button type="button" data-insights-aba="demanda" aria-pressed="${I.aba === "demanda"}">Demanda prevista</button>
         <button type="button" data-insights-aba="mercado" aria-pressed="${I.aba === "mercado"}">Mercado</button>
         <button type="button" data-insights-aba="mapa" aria-pressed="${I.aba === "mapa"}">Mapa</button>
       </div></div>
       <div id="insights-corpo" class="insights"></div>`;
     if (I.aba === "mapa") return renderMapa();
-    I.aba === "demanda" ? renderDemanda() : renderMercado();
-  }
-
-  // ---------- demanda prevista
-  const listaOu = (a) => (a.length < 2 ? a.join("") : a.slice(0, -1).join(", ") + " ou " + a[a.length - 1]);
-  function renderDemanda() {
-    const r = radar();
-    const porMun = {}, porDest = {};
-    r.forEach((o) => { porMun[o.municipio] = (porMun[o.municipio] || 0) + 1; porDest[o.destinacao || "Não informado"] = (porDest[o.destinacao || "Não informado"] || 0) + 1; });
-    const opt = (obj, sel, fmt) => Object.entries(obj).sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
-      .map(([k, n]) => `<option value="${esc(k)}" ${k === sel ? "selected" : ""}>${esc(fmt ? fmt(k) : k)} (${n})</option>`).join("");
-    const d = I.d;
-    // números do topo
-    const em90 = new Date(HOJE.getTime() + 90 * DIA);
-    const novas = r.filter(ESPECIAIS.novas30.teste).length;
-    const entram = r.filter((o) => PRODUTOS.some((j) => { const e = entrada(o, j); return e && e > HOJE && e <= em90; }));
-    const cJanela = [...E.construtoras.values()].filter((c) => c.naJanela > 0).length;
-    I.entram90 = entram;
-    $("insights-corpo").innerHTML = `
-      <div class="kpis">
-        <button type="button" class="kpi" data-kpi="radar"><span class="rot">Obras no radar</span><b>${nf.format(r.length)}</b><span class="sub">ativas, iniciadas desde 2023</span></button>
-        <button type="button" class="kpi" data-kpi="novas"><span class="rot">Cadastradas nos últimos 30 dias</span><b>${nf.format(novas)}</b><span class="sub">ver a lista</span></button>
-        <button type="button" class="kpi" data-kpi="entram"><span class="rot">Entram numa janela em 90 dias</span><b>${nf.format(entram.length)}</b><span class="sub">${esc(listaOu(PRODUTOS.map((m) => m.nome)) || "cadastre as marcas da empresa")}</span></button>
-        <button type="button" class="kpi" data-kpi="construtoras"><span class="rot">Construtoras com obra na janela</span><b>${nf.format(cJanela)}</b><span class="sub">ver construtoras</span></button>
-      </div>
-      <section class="painel">
-        <div class="linha">
-          <div class="campo"><label for="d-mun">Município</label><select id="d-mun"><option value="">Todos</option>${opt(porMun, d.mun, titulo)}</select></div>
-          <div class="campo"><label for="d-dest">Tipo de obra</label><select id="d-dest"><option value="">Todos</option>${opt(porDest, d.dest)}</select></div>
-          <div class="campo"><label for="d-area">Área mínima</label><select id="d-area">${AREAS.map(([v, rot]) => `<option value="${v}" ${d.area === v ? "selected" : ""}>${rot}</option>`).join("")}</select></div>
-          <div class="campo"><span class="rotulo">Contar</span><div class="modos" role="group" aria-label="Contar por">
-            <button type="button" data-d-metrica="obras" aria-pressed="${d.metrica === "obras"}">Obras</button>
-            <button type="button" data-d-metrica="m2" aria-pressed="${d.metrica === "m2"}">m²</button></div></div>
-        </div>
-      </section>
-      <section class="cartao-viz">
-        <div class="cab-viz"><h2>Demanda prevista por produto</h2>
-          <p>Quantas obras do radar entram na janela de cada produto nos próximos meses, pelo prazo estimado de cada obra. Toque num número para ver as obras.</p></div>
-        <div class="tabela-viz" id="matriz"></div>
-        <div class="escala-viz" aria-hidden="true"><span>menos</span>${[0, 1, 2, 3, 4, 5].map((i) => `<i style="background:var(--seq-${i})"></i>`).join("")}<span>mais</span></div>
-      </section>`;
-    if (!PRODUTOS.length) {
-      $("matriz").innerHTML = `<p class="vazio-marcas">Nenhuma marca ativa. ${ehAdmin() ? `Cadastre as marcas da empresa em <a href="#marcas">Marcas</a> para ver a demanda de cada uma.` : "O diretor da empresa cadastra as marcas."}</p>`;
-      return;
-    }
-    desenharMatriz();
-  }
-  function desenharMatriz() {
-    const d = I.d;
-    const obras = radar().filter((o) => (!d.mun || o.municipio === d.mun) && (!d.dest || (o.destinacao || "Não informado") === d.dest) && (!d.area || (o.area || 0) >= Number(d.area)));
-    const meses = Array.from({ length: 6 }, (_, i) => new Date(HOJE.getFullYear(), HOJE.getMonth() + i, 1));
-    const fim = new Date(HOJE.getFullYear(), HOJE.getMonth() + 6, 1);
-    I.celulas = new Map();
-    const pega = (k) => { if (!I.celulas.has(k)) I.celulas.set(k, []); return I.celulas.get(k); };
-    obras.forEach((o) => PRODUTOS.forEach((j) => {
-      if (o.janelas.includes(j)) return pega(j.nome + "|agora").push(o);
-      const e = entrada(o, j);
-      if (!e || e <= HOJE || e >= fim) return;
-      const i = (e.getFullYear() - HOJE.getFullYear()) * 12 + e.getMonth() - HOJE.getMonth();
-      pega(j.nome + "|" + i).push(o);
-    }));
-    const valor = (lista) => (d.metrica === "m2" ? lista.reduce((s, o) => s + (o.susp ? 0 : o.area || 0), 0) : lista.length);
-    let max = 0;
-    PRODUTOS.forEach((j) => meses.forEach((_, i) => { max = Math.max(max, valor(I.celulas.get(j.nome + "|" + i) || [])); }));
-    const passo = (v) => (v <= 0 || !max ? -1 : Math.min(5, Math.floor((v / max) * 6 - 1e-9)));
-    const celula = (j, chave, destaque) => {
-      const lista = I.celulas.get(j.nome + "|" + chave) || [];
-      const v = valor(lista), m2 = lista.reduce((s, o) => s + (o.susp ? 0 : o.area || 0), 0);
-      const outro = d.metrica === "m2" ? `${nf.format(lista.length)} obra${lista.length === 1 ? "" : "s"}` : `${compacto(m2)} m²`;
-      if (!lista.length) return `<td class="vazia">–</td>`;
-      const p = destaque ? -1 : passo(v);
-      return `<td><button type="button" class="celula ${p >= 3 ? "escura" : ""}" style="${p >= 0 ? `background:var(--seq-${p})` : ""}" data-celula="${esc(j.nome + "|" + chave)}">
-        <b>${d.metrica === "m2" ? compacto(v) : nf.format(v)}</b><small>${esc(outro)}</small></button></td>`;
-    };
-    $("matriz").innerHTML = `<table class="matriz">
-      <thead><tr><th scope="col">Produto</th><th scope="col">Já na janela</th>${meses.map((m, i) => `<th scope="col">${i === 0 ? "Resto de " : ""}${MES_CURTO[m.getMonth()]}/${String(m.getFullYear()).slice(2)}</th>`).join("")}</tr></thead>
-      <tbody>${PRODUTOS.map((j) => `<tr><th scope="row"><span class="dot" style="background:${j.cor}"></span>${esc(j.curto)}<small>${esc(j.desc)}</small></th>${celula(j, "agora", true)}${meses.map((_, i) => celula(j, i, false)).join("")}</tr>`).join("")}</tbody>
-    </table>`;
+    renderMercado();
   }
 
   // lista de obras no painel lateral (a partir de um número dos insights)
@@ -1263,33 +1120,6 @@
   function cliqueInsights(t) {
     const aba = t.closest("[data-insights-aba]");
     if (aba) { I.aba = aba.dataset.insightsAba; renderInsights(); return true; }
-    const dm = t.closest("[data-d-metrica]");
-    if (dm) { I.d.metrica = dm.dataset.dMetrica; renderDemanda(); return true; }
-    const cel = t.closest("[data-celula]");
-    if (cel) {
-      const [nome, chave] = cel.dataset.celula.split("|");
-      const j = PRODUTOS.find((x) => x.nome === nome);
-      const lista = I.celulas.get(cel.dataset.celula) || [];
-      const m2 = lista.reduce((s, o) => s + (o.susp ? 0 : o.area || 0), 0);
-      if (chave === "agora") abrirListaObras(`${j.curto}: já na janela`, `${nf.format(lista.length)} obras · ${nf.format(Math.round(m2))} m²`, lista);
-      else {
-        const m = new Date(HOJE.getFullYear(), HOJE.getMonth() + Number(chave), 1);
-        abrirListaObras(`${j.curto}: entram em ${MES_CURTO[m.getMonth()]}/${m.getFullYear()}`, `${nf.format(lista.length)} obras · ${nf.format(Math.round(m2))} m² · data estimada pelo prazo típico`, lista, (o) => entrada(o, j));
-      }
-      return true;
-    }
-    const k = t.closest("[data-kpi]");
-    if (k) {
-      const v = k.dataset.kpi;
-      if (v === "radar") { E.filtros.todas = filtrosPadrao("todas"); location.hash = "#todas"; }
-      if (v === "novas") { E.filtros.todas = { ...filtrosPadrao("todas"), especial: "novas30", ordem: "registro" }; location.hash = "#todas"; }
-      if (v === "entram") {
-        const prox = (o) => PRODUTOS.map((j) => entrada(o, j)).filter((e) => e && e > HOJE).sort((a, b) => a - b)[0];
-        abrirListaObras("Entram numa janela em 90 dias", `${nf.format(I.entram90.length)} obras · primeira janela de produto que se abre em cada uma`, I.entram90, prox);
-      }
-      if (v === "construtoras") { E.filtros.construtoras = { ...(E.filtros.construtoras || {}), busca: "", mun: "", dest: "", papel: "", salvas: false, ordem: "janela", soJanela: true }; location.hash = "#construtoras"; }
-      return true;
-    }
     const mmo = t.closest("[data-mapa-modo]");
     if (mmo) { I.mp.modo = mmo.dataset.mapaModo; renderMapa(); return true; }
     if (t.closest("[data-mapa-todos]")) { I.mp.todos = !I.mp.todos; renderMapa(); return true; }
@@ -1308,9 +1138,7 @@
     return false;
   }
   function mudouInsights(t) {
-    if (t.id === "ins-uf") { I.uf = t.value; I.geo = null; I.d.mun = ""; I.m.cidade = ""; return renderInsights(); }
-    const mapaD = { "d-mun": "mun", "d-dest": "dest", "d-area": "area" };
-    if (mapaD[t.id]) { I.d[mapaD[t.id]] = t.value; return desenharMatriz(); }
+    if (t.id === "ins-uf") { I.uf = t.value; I.geo = null; I.m.cidade = ""; return renderInsights(); }
     if (t.id === "m-cidade") { I.m.cidade = t.value; return renderMercado(); }
     if (t.id === "m-grupo") { I.m.grupo = t.value; return renderMercado(); }
     if (t.id === "m-infra") { I.m.infra = t.checked; return renderMercado(); }
@@ -1866,7 +1694,7 @@
   function depoisNegocio(cno) {
     renderAbas();
     if (E.vista === "negocios") aplicarNegocios();
-    else if ((E.vista === "minhas" || E.vista === "todas") && cno) { atualizarFicha(cno); if (E.vista === "minhas" && $("chips")) renderChips(baseFiltrada()); }
+    else if ((E.vista === "minhas" || E.vista === "todas") && cno) { atualizarFicha(cno); }
     if (E.vista === "equipe") renderEquipe();
     const d = $("detalhe"); if (d.open && d.dataset.cno && d.dataset.cno === cno) reabrir();
   }
@@ -2349,7 +2177,7 @@
   function abrirRua(cno) {
     const r = cno ? E.ruaRaw.get(cno) : null, co = r && E.cliObra.get(r.cno);
     ruaEditando = r;
-    $("rua-titulo").textContent = r ? "Editar obra de rua" : "Cadastrar obra de rua";
+    $("rua-titulo").textContent = r ? "Editar obra" : "Cadastrar nova obra";
     preencherClientesRua(co ? co.cliente_id : 0);
     $("rua-nome").value = r ? r.nome : "";
     $("rua-dest").innerHTML = `<option value="">Não sei</option>${TIPOS_OBRA.map((t) => `<option value="${esc(t)}" ${r && r.destinacao === t ? "selected" : ""}>${esc(t)}</option>`).join("")}`;
@@ -2434,7 +2262,7 @@
     const cno = typeof data === "string" ? data : Array.isArray(data) ? (data[0] && (data[0].salvar_obra_rua || data[0])) : data;
     $("dlg-rua").close();
     await recarregarAtendimento();
-    toast(ruaEditando ? "Obra atualizada." : "Obra de rua cadastrada. Ela está em Minhas obras.");
+    toast(ruaEditando ? "Obra atualizada." : "Obra cadastrada. Ela está em Minhas obras.");
     if (cno && E.obras.has(cno)) abrirDetalhe(cno);
   }
   async function apagarRua(cno) {
@@ -2775,27 +2603,11 @@
   // ------------------------------------------------------------ marcas (só o diretor)
   const CORES_MARCA = [["#c2621c", "Cobre"], ["#6250d6", "Violeta"], ["#0e9384", "Verde-água"], ["#2d5c9c", "Aço"],
     ["#b4235a", "Vinho"], ["#5a7d1a", "Oliva"], ["#8a5a00", "Mostarda"], ["#0b6fb8", "Azul"], ["#7a4b2a", "Marrom"], ["#4b5563", "Grafite"]];
-  const faseDe = (p) => FASES.find((f) => p < f[0])[1];
   const pctTxt = (v) => nf.format(v) + "%";
-  function faseTxt(ini, fim) {
-    const a = faseDe(ini), b = faseDe(Math.max(ini, fim - 0.1));
-    return a === b ? a : `${a} até ${b}`;
-  }
-  // barra de 0% a 120% do prazo, com as fases e a janela da marca
-  function barraJanela(ini, fim, cor, comFases) {
-    const pos = (v) => ((Math.min(v, 120) / 120) * 100).toFixed(2) + "%";
-    const cortes = [0, 15, 45, 70, 95, 115];
-    const fases = comFases ? cortes.slice(0, -1).map((c, i) => `<span class="fase-seg" style="left:${pos(c)};width:calc(${pos(cortes[i + 1])} - ${pos(c)})">${esc(FASES[i][1])}</span>`).join("") : "";
-    return `<div class="barra-janela${comFases ? " com-fases" : ""}" aria-hidden="true">${fases}<i class="trilho-j"></i>
-      <i class="janela-j" style="left:${pos(ini)};width:calc(${pos(fim)} - ${pos(ini)});--c:${cor}"></i><i class="fim-j" style="left:${pos(100)}"></i></div>`;
-  }
-  const naJanelaAgora = (ini, fim) => [...E.obras.values()].filter((o) => o.recorte && o.pct != null && o.pct >= ini && o.pct < fim).length;
   function renderMarcas() {
     const linhas = E.marcas.map((m) => `<tr class="${m.ativa ? "" : "inativa"}">
         <th scope="row"><span class="marca-nome"><span class="dot" style="background:${esc(m.cor)}"></span>${esc(m.nome)}</span>${m.descricao ? `<small>${esc(m.descricao)}</small>` : ""}</th>
-        <td class="col-janela"><div class="janela-txt"><b>${pctTxt(m.fase_ini)} a ${pctTxt(m.fase_fim)}</b> do prazo · ${esc(faseTxt(m.fase_ini, m.fase_fim))}</div>${barraJanela(m.fase_ini, m.fase_fim, m.cor)}</td>
         <td class="n" data-rot="Comissão">${m.comissao_pct == null ? `<span class="fraco">—</span>` : pctTxt(m.comissao_pct)}</td>
-        <td class="n" data-rot="Obras na janela agora">${m.ativa ? nf.format(naJanelaAgora(m.fase_ini, m.fase_fim)) : `<span class="fraco">—</span>`}</td>
         <td class="col-ativa"><label class="toggle"><input type="checkbox" data-marca-ativa="${m.id}" ${m.ativa ? "checked" : ""} ${E.marcasSemBanco ? "disabled" : ""}> ativa</label></td>
         <td class="col-editar"><button type="button" class="btn discreto" data-editar-marca="${m.id}" ${E.marcasSemBanco ? "disabled" : ""}>Editar</button></td>
       </tr>`).join("");
@@ -2804,14 +2616,12 @@
       <div class="titulo-acao"><h2 class="titulo-sec">Marcas da empresa</h2>
         <button class="btn primario" type="button" data-add-marca ${E.marcasSemBanco ? "disabled" : ""}>Adicionar marca</button></div>
       ${E.marcas.length ? `<div class="tabela"><table class="t-marcas">
-        <thead><tr><th>Marca</th><th>Janela de compra na obra</th><th class="n">Comissão</th><th class="n">Obras na janela agora</th><th>Situação</th><th><span class="sr">Ações</span></th></tr></thead>
+        <thead><tr><th>Marca</th><th class="n">Comissão</th><th>Situação</th><th><span class="sr">Ações</span></th></tr></thead>
         <tbody>${linhas}</tbody></table></div>`
         : `<div class="painel vazio-marcas">Nenhuma marca cadastrada. Toque em <b>Adicionar marca</b> para começar.</div>`}
       <div class="explica">
         <b>Como funciona</b>
-        <p>A <b>janela de compra</b> é o trecho da obra em que a marca costuma ser comprada, em % do prazo: 0% é o início e 100% é o fim previsto. Uma obra aparece com a marca quando está dentro da janela dela, nas listas, nas fichas e na Demanda do Insights.</p>
-        <p>Antes das marcas, de 0% a 30% do prazo, toda obra passa pela fase de <b>Apresentação / especificação</b>, que é igual para todas as empresas.</p>
-        <p>A <b>comissão</b> é opcional e vai servir para calcular a comissão prevista e a realizada quando os negócios e pedidos chegarem. Desmarcar <b>ativa</b> tira a marca das obras e do Insights sem apagar o cadastro.</p>
+        <p>A <b>comissão</b> é opcional e vai servir para calcular a comissão prevista e a realizada quando os negócios e pedidos chegarem. Desmarcar <b>ativa</b> tira a marca da escolha nos negócios sem apagar o cadastro.</p>
       </div>`;
   }
   let marcaEditando = null;
@@ -2821,8 +2631,6 @@
     $("marca-titulo").textContent = m ? `Editar ${m.nome}` : "Adicionar marca";
     $("marca-nome").value = m ? m.nome : "";
     $("marca-desc").value = m ? m.descricao || "" : "";
-    $("marca-ini").value = m ? m.fase_ini : 30;
-    $("marca-fim").value = m ? m.fase_fim : 60;
     $("marca-comissao").value = m && m.comissao_pct != null ? String(m.comissao_pct).replace(".", ",") : "";
     const usadas = new Set(E.marcas.filter((x) => x !== m).map((x) => x.cor));
     const cor = m ? m.cor : (CORES_MARCA.find(([c]) => !usadas.has(c)) || CORES_MARCA[0])[0];
@@ -2830,7 +2638,6 @@
       + (CORES_MARCA.some(([c]) => c === cor) ? "" : `<label class="cor" title="Cor atual"><input type="radio" name="marca-cor" value="${esc(cor)}" checked aria-label="Cor atual"><span style="background:${esc(cor)}"></span></label>`);
     $("marca-erro").hidden = true;
     $("marca-excluir").hidden = !m;
-    previaMarca();
     $("dlg-marca").showModal();
     setTimeout(() => $("marca-nome").focus(), 50);
   }
@@ -2838,31 +2645,19 @@
   function lerMarca() {
     const cor = (document.querySelector('input[name="marca-cor"]:checked') || {}).value || CORES_MARCA[0][0];
     return { nome: $("marca-nome").value.trim().replace(/\s+/g, " "), descricao: $("marca-desc").value.trim() || null, cor,
-      fase_ini: numero($("marca-ini").value), fase_fim: numero($("marca-fim").value), comissao_pct: numero($("marca-comissao").value) };
+      comissao_pct: numero($("marca-comissao").value) };
   }
   function problemaMarca(d) {
     if (!d.nome) return "Escreva o nome da marca.";
-    if (d.fase_ini == null || d.fase_fim == null || Number.isNaN(d.fase_ini) || Number.isNaN(d.fase_fim)) return "Preencha o começo e o fim da janela de compra.";
-    if (d.fase_ini < 0 || d.fase_fim > 120) return "A janela vai de 0% a 120% do prazo da obra.";
-    if (d.fase_ini >= d.fase_fim) return "O fim da janela precisa ser depois do começo.";
     if (d.comissao_pct != null && (Number.isNaN(d.comissao_pct) || d.comissao_pct < 0 || d.comissao_pct > 100)) return "A comissão vai de 0% a 100%.";
     const outra = E.marcas.find((x) => x !== marcaEditando && sem(x.nome) === sem(d.nome));
     if (outra) return "Já existe uma marca com esse nome.";
     return "";
   }
-  function previaMarca() {
-    const d = lerMarca(), ok = !problemaMarca({ ...d, nome: d.nome || "x" });
-    $("marca-previa").innerHTML = ok
-      ? `${barraJanela(d.fase_ini, d.fase_fim, d.cor, true)}<p class="ajuda-campo"><b>${esc(faseTxt(d.fase_ini, d.fase_fim))}</b>. Hoje, ${nf.format(naJanelaAgora(d.fase_ini, d.fase_fim))} obras do radar estão nessa janela.</p>`
-      : `<p class="ajuda-campo">Em % do prazo da obra: 0% é o início e 100% é o fim previsto.</p>`;
-  }
   async function recarregarMarcas() {
-    const { data, error } = await E.sb.from("marcas").select(MARCA_COLS).order("fase_ini");
+    const { data, error } = await E.sb.from("marcas").select(MARCA_COLS).order("nome");
     if (error) throw error;
     definirMarcas(data);
-    E.obras.forEach((o) => { o.janelas = o.pct == null ? [] : JANELAS.filter((j) => o.pct >= j.ini && o.pct < j.fim); });
-    E.construtoras.forEach((c) => resumirConstrutora(c));
-    I.celulas = new Map();
     renderAbas();
   }
   const erroMarca = (e) => (e && e.code === "23505" ? "Já existe uma marca com esse nome."
@@ -2877,7 +2672,7 @@
     try {
       const r = marcaEditando
         ? await E.sb.from("marcas").update(d).eq("id", marcaEditando.id).select("id")
-        : await E.sb.from("marcas").insert({ ...d, ativa: true }).select("id");
+        : await E.sb.from("marcas").insert({ ...d, fase_ini: 0, fase_fim: 100, ativa: true }).select("id");
       if (r.error || !r.data || !r.data.length) { if (r.error) console.error(r.error); return erro(erroMarca(r.error)); }
       await recarregarMarcas();
       $("dlg-marca").close();
@@ -3117,8 +2912,7 @@
   });
   $("form-cliente").addEventListener("keydown", (ev) => { if (ev.key === "Enter" && ev.target.matches("input")) ev.preventDefault(); });
   $("marca-excluir").addEventListener("click", excluirMarca);
-  $("form-marca").addEventListener("input", () => { $("marca-erro").hidden = true; previaMarca(); });
-  $("form-marca").addEventListener("change", previaMarca);
+  $("form-marca").addEventListener("input", () => { $("marca-erro").hidden = true; });
   $("form-marca").addEventListener("keydown", (ev) => { if (ev.key === "Enter" && ev.target.matches("input:not([type=radio])")) { ev.preventDefault(); salvarMarca(); } });
   $("form-pessoa").addEventListener("keydown", (ev) => { if (ev.key === "Enter" && ev.target.matches("#pessoa-nome, #pessoa-email")) { ev.preventDefault(); criarPessoa(); } });
   $("dlg-pessoa").addEventListener("click", (ev) => { const c = ev.target.closest("[data-copiar]"); if (c) copiar(c); });
@@ -3578,7 +3372,6 @@
     if (E.vista === "importacao") return mudouImportacao(t);
     if (E.vista === "negocios") { const k = { "n-marca": "marca", "n-resp": "resp", "n-prev": "prev", "n-uf": "uf" }[t.id]; if (k) { filtrosNeg()[k] = t.value; aplicarNegocios(); } return; }
     if (E.vista === "clientes") { const fc = filtrosClientes(), k = { "c-tipo": "tipo", "c-dono": "dono", "c-ordem": "ordem" }[t.id]; if (k) { fc[k] = t.value; aplicarClientes(); } return; }
-    if (t.id === "f-salvas") { f.salvas = t.checked; return E.vista === "construtoras" ? aplicarConstrutoras() : aplicar(); }
     if (t.id === "f-uf") { f.uf = t.value; f.mun = ""; return renderVista(); }
     if (mapa[t.id] && E.vista === "construtoras") { f[mapa[t.id]] = t.value; return aplicarConstrutoras(); }
     if (mapa[t.id]) { f[mapa[t.id]] = t.value; return aplicar(); }
@@ -3599,12 +3392,7 @@
       const cn = t.closest(".card-n");
       if (cn) { if (!t.closest("[data-alca]") && Date.now() - ARR.solto > 350) abrirNegocio({ id: Number(cn.dataset.negocio) }); return; }
     }
-    const chipJ = t.closest("[data-filtro-janela]"); if (chipJ) { E.filtros[E.vista].janela = chipJ.dataset.filtroJanela; return aplicar(); }
-    const chipS = t.closest("[data-filtro-status]"); if (chipS) { E.filtros[E.vista].status = chipS.dataset.filtroStatus; return aplicar(); }
     const det = t.closest("[data-detalhe]"); if (det) return abrirDetalhe(det.dataset.detalhe);
-    const est = t.closest("[data-estrela]"); if (est) return alternarSalva(est.dataset.estrela);
-    if (t.closest("[data-tirar-sojanela]")) { E.filtros.construtoras.soJanela = false; return aplicarConstrutoras(); }
-    const chipC = t.closest("[data-filtro-salvas]"); if (chipC) { E.filtros.construtoras.salvas = chipC.dataset.filtroSalvas === "1"; return aplicarConstrutoras(); }
     const emp = t.closest(".linha-emp"); if (emp && !t.closest("select, button, a, input, label")) return abrirEmpresa(emp.dataset.basico);
     const rem = t.closest("[data-remover]"); if (rem) return remover(rem.dataset.remover, rem.dataset.vendedor);
     const cop = t.closest("[data-copiar]"); if (cop) return copiar(cop);
@@ -3652,7 +3440,6 @@
     const ab = ev.target.closest("[data-abrir-empresa]"); if (ab) return abrirEmpresa(ab.dataset.abrirEmpresa);
     const ao = ev.target.closest("[data-abrir-obra]"); if (ao && !ev.target.closest("select, input")) return abrirDetalhe(ao.dataset.abrirObra, ao.dataset.voltarLista ? "lista" : $("detalhe").dataset.basico || null);
     if (ev.target.closest("[data-voltar-lista]") && I.ultimaLista) { const l = I.ultimaLista; return abrirListaObras(l.titulo, l.sub, l.obras, l.dataDe); }
-    const es = ev.target.closest("[data-estrela]"); if (es) return alternarSalva(es.dataset.estrela);
     const ac = ev.target.closest("[data-abrir-cliente]"); if (ac) return abrirCliente(ac.dataset.abrirCliente);
     const pe = ev.target.closest("[data-pescar]"); if (pe) return abrirPescar(pe.dataset.pescar, "pescar");
     const co = ev.target.closest("[data-cliente-obra]"); if (co) return abrirPescar(co.dataset.clienteObra, "cliente");
